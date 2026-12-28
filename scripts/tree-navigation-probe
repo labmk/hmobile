@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""Measure native HMTree primary navigation during invented delayed/failed/empty reads."""
+import os
+import argparse
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+import threading
+import time
+from urllib.parse import parse_qs, urlsplit
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = os.environ.get("HM_PROBE_DEVICE", "EFCF49F6-4A74-422E-B934-E97F234238B9")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", type=pathlib.Path, required=True)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--device", default=DEVICE)
+    parser.add_argument("--summary", choices=["complete", "missing"])
+    parser.add_argument("--large", action="store_true")
+    parser.add_argument("--appearance", choices=["light", "dark"], default="light")
+    args = parser.parse_args()
+    out = args.output.resolve()
+    out.mkdir()
+    reads, writes, modes = [], [], []
+    state = {"mode": "normal", "started": threading.Event(), "release": threading.Event()}
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+
+    def configure(mock):
+        mock.DEMO_CONTRACT.update(app="hmtree", name="HMtree")
+        # This online navigation fixture does not implement the demo's offline sync.
+        # Advertising it would correctly lock mutations when its metadata disagrees.
+        mock.DEMO_CONTRACT.pop("sync", None)
+        fields = [{"key": "name", "type": "text", "role": "title"},
+                  {"key": "born", "type": "date", "role": "date"},
+                  {"key": "died", "type": "date"}, {"key": "at", "type": "geo", "role": "geo"}]
+        fields += [{"key": k, "type": "ref", "of": "person", "many": True} for k in ["parents", "partners", "children"]]
+        person = {"kind": "person", "title": {"en": "People"}, "fields": fields,
+                  "list": {"path": "api/hm/people", "page": "none", "search": True,
+                           "filters": [{"key": "tree", "path": "api/hm/trees", "label": {"en": "Trees"}}]},
+                  "detail": {"path": "api/hm/people/{id}"}, "layouts": ["custom:hmtree.canvas", "map", "timeline"]}
+        tree = json.loads((ROOT / "docs/fixtures/tree-management.json").read_text())
+        others = [{"kind": k, "title": {"en": title}, "list": {"path": "api/hm/" + path, "page": "none"},
+                   "detail": {"path": "api/hm/" + path + "/{id}"},
+                   "fields": [{"key": "name", "type": "text", "role": "title"}], "layouts": ["list"]}
+                  for k, title, path in [("union", "Families", "unions"), ("place", "Places", "places")]]
+        if args.summary:
+            person["fields"] += [{"key": "portrait", "type": "image", "role": "thumb"},
+                                 {"key": "unions", "type": "ref", "of": "union", "many": True, "label": {"en": "Families"}}]
+        mock.DEMO_VIEWS.clear()
+        mock.DEMO_VIEWS.update(schema="hm-views/1", theme={"scheme": args.appearance}, entities=[person, tree] + others)
+        mock.DEMO_CONTRACT["entities"] = [e["kind"] for e in mock.DEMO_VIEWS["entities"]]
+        mock.DEMO_PATHS = {e["list"]["path"]: e for e in mock.DEMO_VIEWS["entities"]}
+        people = [{"id": "1", "name": "Invented One", "born": "1900-01-01", "died": "1980-01-01",
+                   "at": {"lat": 50, "lon": 10}, "parents": [], "partners": [], "children": []}]
+        if args.summary:
+            people[0]["name"] = "Invented Alexandria Montgomery Wood-Sutherland Del Valle Constanza Ravenscroft"
+            people[0].update(parents=["hm://hmtree/person/2"], unions=["hm://hmtree/union/u1"])
+            if args.summary == "complete":
+                people[0]["portrait"] = "api/v1/files/still.png"
+            else:
+                people[0].pop("born")
+                people[0].pop("died")
+        old = mock.H.do_GET
+
+        def get(h):
+            path = urlsplit(h.path).path
+            query = parse_qs(urlsplit(h.path).query)
+            if path == "/__tree-probe/mode":
+                command = query["value"][0]
+                if command == "release":
+                    state["release"].set()
+                    return h.send(200, {"ok": True})
+                if command == "wait":
+                    return h.send(200 if state["started"].wait(15) else 503, {"ok": state["started"].is_set()})
+                state["mode"] = command
+                state["started"].clear()
+                state["release"].clear()
+                modes.append(state["mode"])
+                return h.send(200, {"ok": True})
+            if path.startswith("/demo/api/"):
+                if not h.identity():
+                    return h.send(401, {"error": "unauthenticated"})
+                mode = state["mode"]
+                reads.append({"path": path, "query": query, "mode": mode})
+                if path == "/demo/api/hm/trees":
+                    return h.send(200, {"items": [] if mode == "empty" else [{"id": "north", "title": "North"}, {"id": "south", "title": "South"}]})
+                if path == "/demo/api/hm/people":
+                    time.sleep(1)
+                    return h.send(200, {"items": [] if mode == "empty" else people, "next": None})
+                if path == "/demo/api/hm/people/1":
+                    return h.send(200, people[0])
+                if path == "/demo/api/hm/people/2":
+                    return h.send(200, {"id": "2", "name": "Invented Parent", "parents": [], "partners": [], "children": ["hm://hmtree/person/1"]})
+                if path == "/demo/api/hm/unions/u1":
+                    return h.send(200, {"id": "u1", "name": "Invented family"})
+                if path == "/demo/api/graph":
+                    state["started"].set()
+                    if mode == "failure":
+                        time.sleep(3)
+                        # This story qualifies a definitive failure, not transient retry.
+                        # Read-recovery has its own bounded gateway/outage fixture.
+                        return h.send(500, {"error": "Invented graph unavailable"})
+                    state["release"].wait(45)
+                    return h.send(200, {"people": [{"id": 1, "birth_y": 1900}], "unions": []})
+                if path == "/demo/api/hm/unions":
+                    return h.send(200, {"items": [{"id": "u1", "name": "Invented family"}], "next": None})
+                if path == "/demo/api/hm/places":
+                    return h.send(200, {"items": [{"id": "c1", "name": "Invented place"}], "next": None})
+            return old(h)
+
+        mock.H.do_GET = get
+        for method in ["POST", "PUT", "PATCH", "DELETE"]:
+            original = getattr(mock.H, "do_" + method, None)
+            if original is None:
+                continue
+
+            def mutate(h, method=method, original=original):
+                if h.path.startswith("/demo/"):
+                    writes.append({"method": method, "path": h.path})
+                    return h.send(400, {"error": "No business writes permitted"})
+                return original(h)
+
+            setattr(mock.H, "do_" + method, mutate)
+
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    with start(ROOT, out, "three", configure=configure) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"
+        config = helpers["expand_testroot"](plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes()), products)
+        target = list(helpers["xctestrun_targets"](config))[0]
+        target.setdefault("TestingEnvironmentVariables", {})["HM_TREE_PORT"] = origin.rsplit(":", 1)[1]
+        if args.summary:
+            target["TestingEnvironmentVariables"].update(HM_TREE_SUMMARY=args.summary, HM_TREE_SUMMARY_LARGE="1" if args.large else "0")
+        app = products / "Debug-iphonesimulator/HMobile.app"
+        target["UITargetAppPath"] = str(app)
+        run = out / "tree.xctestrun"
+        run.write_bytes(plistlib.dumps(config))
+        appearance = subprocess.check_output(["xcrun", "simctl", "ui", args.device, "appearance"], text=True).strip()
+        subprocess.run(["xcrun", "simctl", "ui", args.device, "appearance", args.appearance], check=True)
+        try:
+            for command in [["uninstall", args.device, "com.arzumani.hmobile"], ["install", args.device, str(app)], ["privacy", args.device, "revoke", "photos", "com.arzumani.hmobile"]]:
+                subprocess.run(["xcrun", "simctl"] + command, check=command[0] != "uninstall", stdout=subprocess.DEVNULL)
+            with (out / "test.log").open("w") as log:
+                result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run),
+                    "-destination", "platform=iOS Simulator,id=" + args.device, "-parallel-testing-enabled", "NO",
+                    "-collect-test-diagnostics", "never",
+                    "-only-testing:HMobilePinchUITests/TreeNavigationChecks" + ("/testReadablePersonSummary" if args.summary else ""),
+                    *([] if args.summary else ["-skip-testing:HMobilePinchUITests/TreeNavigationChecks/testReadablePersonSummary"]),
+                    "-resultBundlePath", str(out / "tree.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        finally:
+            if appearance in ["light", "dark"]:
+                subprocess.run(["xcrun", "simctl", "ui", args.device, "appearance", appearance], check=True)
+    cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.TreeNavigationChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text()))
+    installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", args.device, "com.arzumani.hmobile", "app"], text=True).strip())
+    digest = lambda path: hashlib.sha256((path / "HMobile.debug.dylib").read_bytes()).hexdigest()
+    report = {"revision": revision, "finalRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+              "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()), "appearance": args.appearance,
+              "cases": cases, "reads": reads, "writes": writes, "modes": modes,
+              "appSHA256": digest(app), "installedAppSHA256": digest(installed), "testExitCode": result.returncode}
+    expected = {"testPrimaryTabsLoadingSelectionAndSettings", "testFailedAndEmptyLoadingKeepsPrimaryRow"}
+    required = {"/demo/api/graph", "/demo/api/hm/unions", "/demo/api/hm/places", "/demo/api/hm/people/1"}
+    if args.summary:
+        expected = {"testReadablePersonSummary"}
+        required = {"/demo/api/graph", "/demo/api/hm/people/1"}
+    report["independentReads"] = required.issubset({r["path"] for r in reads}) and any(r["path"] == "/demo/api/graph" and r["query"].get("tree") == ["north"] for r in reads)
+    report["passed"] = (not report["dirty"] and revision == report["finalRevision"] and result.returncode == 0
+                        and set(cases) == expected and all(v == "passed" for v in cases.values()) and not writes
+                        and report["independentReads"] and report["appSHA256"] == report["installedAppSHA256"])
+    (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({k: v for k, v in report.items() if k != "reads"}))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

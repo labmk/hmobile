@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Invented native badge snapshots, refresh events and account/permission boundaries."""
+import os, argparse, copy, datetime, hashlib, json, pathlib, plistlib, re, runpy, subprocess, threading
+from urllib.parse import urlsplit, parse_qs
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+DEVICE=os.environ.get('HM_SIMULATOR_UDID','EFCF49F6-4A74-422E-B934-E97F234238B9')
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--large',action='store_true');p.add_argument('--refresh-only',action='store_true');args=p.parse_args()
+    out=args.output.resolve();out.mkdir();state={};scenarios=[];gate=threading.Event();lock=threading.RLock()
+    def stamp(offset=0): return (datetime.datetime.now(datetime.timezone.utc)+datetime.timedelta(seconds=offset)).isoformat().replace('+00:00','Z')
+    def attention(who):
+        if who!='alice':return {'summary':{'level':'green','red':0,'yellow':0,'acked':0},'items':[]}
+        keys=[] if state['mode'] in ['zero','failed0'] else ['review:a','hmc:orphan'] if state['mode'] in ['updateonly','updatemixed'] else ['review:a','review:b','hmc:orphan']
+        items=[dict(key=k,severity='yellow',text='Invented review '+k,href='/demo/',app=None if k=='hmc:orphan' else 'demo',ack={'by':'alice','at':stamp(),'reason':None} if k in state['acked'] else None) for k in keys]
+        if state['mode'] in ['updateonly','updatemixed']:
+            for item in items:
+                if item['key']=='review:a':item['update']={'app':'demo','tag':'v0002','running':'v0001','busy':False,'action':'update'}
+        pending=len([i for i in items if i['ack'] is None])
+        return {'summary':{'level':'yellow' if pending else 'green','red':0,'yellow':pending,'acked':len(state['acked'])},'items':items}
+    def snapshot(who):
+        mode=state['mode'];admin=who=='alice';att=len([k for k in ['review:a','review:b'] if k not in state['acked']]) if admin else 0
+        hmc=int(admin and 'hmc:orphan' not in state['acked']);incoming=state['incoming'][who];when=stamp();freshness='ok'
+        if mode in ['updateonly','updatemixed']:
+            att=int(admin and 'review:a' not in state['acked'])
+            incoming=0 if mode=='updateonly' else 2
+        if mode in ['zero','failed0']:att=hmc=incoming=0
+        if mode=='stale':freshness='stale'
+        if mode=='failed0':freshness='failed'
+        rows=[] if mode=='removed' else [dict(app='demo',state=freshness,count=att+incoming,attention=att,incoming=None if freshness=='failed' else incoming,as_of=None if freshness=='failed' else stamp(-3600) if freshness=='stale' else when)]
+        if mode=='removed':hmc+=att
+        total=hmc+sum(r['count'] for r in rows)
+        body=dict(as_of=when,complete=freshness=='ok',total=total,hmc={'attention':hmc},apps=rows)
+        if mode=='malformed':body['total']+=100
+        return body
+    html=r'''<!doctype html><meta name="viewport" content="width=device-width"><style>body{font:20px system-ui;padding:16px}button{display:block;font:inherit;padding:10px;margin:8px}</style>
+    <button id="fetch">Accept via fetch</button><button id="xhr">Accept via XHR</button><button id="refused">Refused fetch</button><button id="frame">Probe frame</button>
+    <form method="post" action="/demo/form"><input type="hidden" name="message" value="invented"><button>Accept via form</button></form><p id="out">Ready</p>
+    <script>
+    const out=document.querySelector('#out'), path='/demo/api/v1/photos/p1/review';
+    document.querySelector('#fetch').onclick=async()=>{const request=new Request(path,{method:'POST',headers:{'Content-Type':'application/json','X-Fixture':'fetch'},body:'{}'});const response=await fetch(request);out.textContent='Fetch finished: '+(await response.json()).id;};
+    document.querySelector('#xhr').onclick=()=>{const xhr=new XMLHttpRequest();xhr.open('POST',path);xhr.setRequestHeader('Content-Type','application/json');xhr.setRequestHeader('X-Fixture','xhr');xhr.onload=()=>out.textContent='XHR finished: '+JSON.parse(xhr.responseText).id;xhr.send('{}');};
+    document.querySelector('#refused').onclick=async()=>{out.textContent='Refusal finished: '+(await fetch('/demo/refused',{method:'POST',body:'{}'})).status;};
+    window.addEventListener('message',e=>{if(e.data==='frame-sent')out.textContent='Frame sent';if(e.data==='frame-failed')out.textContent='Frame failed';});
+    document.querySelector('#frame').onclick=()=>{const frame=document.createElement('iframe');frame.srcdoc='<script>try{window.webkit.messageHandlers.hmActivity.postMessage(1);parent.postMessage("frame-sent","*");}catch(e){parent.postMessage("frame-failed","*");}<\/script>';document.body.append(frame);};
+    </script>'''
+    def configure(mock):
+        mock.DEMO_CONTRACT['name']='HMInbox'
+        photo=mock.DEMO_VIEWS['entities'][0]
+        photo['actions']=[{'id':'accept','label':{'en':'Accept incoming'},'method':'POST','path':'api/v1/photos/{id}/review'}]
+        original_get,original_post=mock.H.do_GET,mock.H.do_POST
+        def get(h):
+            path=urlsplit(h.path).path;q=parse_qs(urlsplit(h.path).query)
+            if path.startswith('/__badge/'):
+                action=path.rsplit('/',1)[-1]
+                with lock:
+                    if action=='reset':
+                        gate.set()
+                        if state:scenarios.append(copy.deepcopy(state))
+                        state.clear();state.update(mode=q['mode'][0],incoming={'alice':2,'bob':1},acked=[],keys={},reads=[],writes=[],held=0,hold=False,attentionReads=0)
+                        mock.USERS['alice']='alice-pass';gate.clear()
+                    elif action=='mode':state['mode']=q['value'][0]
+                    elif action=='hold':state['hold']=True;gate.clear()
+                    elif action=='prepare-bob':mock.USERS['alice']='refused-automatic-fixture-login'
+                    elif action=='release':state['hold']=False;gate.set()
+                    answer={'badgeReads':len(state['reads']),'writes':len(state['writes']),'held':state['held'],'attentionReads':state['attentionReads']}
+                return h.send(200,answer)
+            if path=='/demo/':
+                if not h.identity():return h.send(401,{'error':'unauthenticated'})
+                return h.send(200,html,'text/html')
+            if path in ['/_hmc/api/apps','/_hmc/api/badges','/_hmc/api/attention']:
+                who=h.identity()
+                if not who:return h.send(401,{'error':'unauthenticated'})
+                user=who['sub']
+                with lock:
+                    if path.endswith('/apps'):
+                        apps=[] if state['mode']=='removed' else [dict(app='demo',name='HMInbox',version='0.00.1',base_path='/demo',icon=None,health='green')]
+                        if state['mode']!='older':
+                            for app in apps:app['badge']=True
+                        return h.send(200,{'contract':None if state['mode']=='older' else '2.0','apps':apps,'links':[],'me':{'handle':user,'display':'Invented admin' if user=='alice' else 'Invented member','is_admin':user=='alice'}})
+                    if path.endswith('/attention'):
+                        state['attentionReads']+=1
+                        return h.send(200,attention(user))
+                    body=snapshot(user);status=500 if state['mode']=='error' else 200
+                    state['reads'].append({'user':user,'status':status,'body':copy.deepcopy(body)})
+                    held=state['hold'] and user=='alice'
+                    if held:state['held']+=1
+                if held:gate.wait(60)
+                try:return h.send(status,{'error':'Invented badge read failure'} if status==500 else body)
+                except (BrokenPipeError,ConnectionResetError):return
+            return original_get(h)
+        def post(h):
+            path=urlsplit(h.path).path
+            if path=='/demo/refused':
+                h.raw_body();return h.send(400,{'error':'Invented refusal'})
+            if path=='/demo/form':
+                who=h.identity()
+                if not who:return h.send(401,{'error':'unauthenticated'})
+                body=parse_qs(h.raw_body().decode())
+                with lock:
+                    state['writes'].append({'user':who['sub'],'path':path,'body':body,'transport':'form'})
+                    state['incoming'][who['sub']]=max(0,state['incoming'][who['sub']]-1)
+                return h.send(200,'<!doctype html><meta name="viewport" content="width=device-width"><p>Form finished</p>','text/html')
+            if path in ['/_hmc/api/attention/ack','/demo/api/v1/photos/p1/review']:
+                who=h.identity()
+                if not who:return h.send(401,{'error':'unauthenticated'})
+                body=h.body();user=who['sub'];key=h.headers.get('Idempotency-Key')
+                with lock:
+                    # An offline app's action is an outbox operation (contract §16): it is confirmed by an ETag, and a
+                    # repeat of its key is answered, not done again.
+                    if key and key in state['keys']:return h.send(200,state['keys'][key],headers=[('ETag','"2"')])
+                    state['writes'].append({'user':user,'path':path,'body':body,'transport':h.headers.get('X-Fixture')})
+                    if path.endswith('/ack'):
+                        if user!='alice':return h.send(403,{'error':'administrator only'})
+                        key=body.get('key')
+                        if key not in ['review:a','review:b','hmc:orphan']:return h.send(400,{'error':'unknown key'})
+                        if key not in state['acked']:state['acked'].append(key)
+                        return h.send(200,attention(user))
+                    state['incoming'][user]=max(0,state['incoming'][user]-1)
+                    if key:state['keys'][key]=mock.DEMO_CONTENT['photo'][0]
+                    return h.send(200,mock.DEMO_CONTENT['photo'][0],headers=[('ETag','"2"')])
+            return original_post(h)
+        mock.H.do_GET,mock.H.do_POST=get,post
+    start=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))['start'];helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'))
+    with start(ROOT,out,'three',configure=configure) as (origin,_):
+        products=args.runner.resolve()/'Build/Products';config=plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes());config=helpers['expand_testroot'](config,products)
+        target=list(helpers['xctestrun_targets'](config))[0];target.setdefault('TestingEnvironmentVariables',{}).update(HM_BADGE_PORT=origin.rsplit(':',1)[1],HM_BADGE_LARGE='1' if args.large else '0')
+        target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app');path=out/'badges.xctestrun';path.write_bytes(plistlib.dumps(config))
+        saved=subprocess.check_output(['xcrun','simctl','ui',DEVICE,'appearance'],text=True).strip().lower();subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance','dark' if args.large else 'light'],check=True)
+        try:
+            for cmd in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:subprocess.run(['xcrun','simctl']+cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=cmd[0]!='uninstall')
+            selected='HMobilePinchUITests/BadgeChecks'+('/testRepeatedRefreshDoesNotMoveLauncherControls' if args.refresh_only else '')
+            with (out/'test.log').open('w') as log:r=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:'+selected,'-resultBundlePath',str(out/'badges.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+        finally:gate.set();subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',saved],check=True)
+        scenarios.append(copy.deepcopy(state))
+        cases=dict(re.findall(r"Test Case '-\[HMobilePinchUITests.BadgeChecks (\w+)\]' (passed|failed)",(out/'test.log').read_text()))
+        old=[s for s in scenarios if s['mode']=='older'];actions=[w for s in scenarios for w in s['writes']]
+        oracle=len(actions)==6 and {w['path'] for w in actions}=={'/_hmc/api/attention/ack','/demo/api/v1/photos/p1/review','/demo/form'} and {w.get('transport') for w in actions}>={'fetch','xhr','form'} and bool(old) and all(not s['reads'] for s in old)
+        if args.refresh_only:oracle=len(scenarios)==1 and not actions and scenarios[0]['held']==2 and len(scenarios[0]['reads'])>=3
+        report=dict(revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT).strip()),cases=cases,scenarios=scenarios,requests=oracle,exitCode=r.returncode,appSHA256=hashlib.sha256((products/'Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib').read_bytes()).hexdigest())
+        report['refreshOnly']=args.refresh_only
+        report['passed']=not report['dirty'] and r.returncode==0 and len(cases)==(1 if args.refresh_only else 7) and all(v=='passed' for v in cases.values()) and oracle
+        (out/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({'passed':report['passed'],'cases':cases,'requests':oracle}));return 0 if report['passed'] else 1
+if __name__=='__main__':raise SystemExit(main())

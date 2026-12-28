@@ -1,0 +1,113 @@
+#!/usr/bin/env python3
+"""Primary HMTree creation over invented, genuinely empty account state."""
+import os
+import argparse
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+from urllib.parse import parse_qs, urlsplit
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = os.environ.get("HM_PROBE_DEVICE", "EFCF49F6-4A74-422E-B934-E97F234238B9")
+CASES = {"testCancelEmptyTreeWritesNothing", "testRefusalRetrySelectsFirstTreeAcrossRestart", "testLargeEmptyTreeCreateAndCancel"}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", type=pathlib.Path, required=True)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--only", choices=sorted(CASES))
+    parser.add_argument("--appearance", choices=["light", "dark"], default="light")
+    args = parser.parse_args(); out = args.output.resolve(); out.mkdir()
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    initial_dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip())
+    reads, writes = [], []
+    trees = {user: [] for user in ["emptycancel", "emptycreate", "emptylarge"]}
+
+    def configure(mock):
+        for user in trees:
+            mock.HMC_PEOPLE[user] = dict(mock.HMC_PEOPLE["alice"], handle=user, display="Invented " + user)
+            mock.USERS[user] = user + "-pass"
+        mock.DEMO_CONTRACT.update(app="hmtree", name="HMtree")
+        # This online navigation fixture does not implement the demo's offline sync.
+        # Advertising it would correctly lock mutations when its metadata disagrees.
+        mock.DEMO_CONTRACT.pop("sync", None)
+        person = {"kind": "person", "title": {"en": "People"}, "fields": [{"key": "name", "type": "text", "role": "title"},
+                  {"key": "born", "type": "date", "role": "date"}, {"key": "at", "type": "geo", "role": "geo"}],
+                  "list": {"path": "api/hm/people", "page": "none", "filters": [{"key": "tree", "path": "api/hm/trees", "label": {"en": "Trees"},
+                    "create": {"label": {"en": "Create a tree"}, "form": [{"key": "name", "type": "string", "label": "Name"}]}}]},
+                  "detail": {"path": "api/hm/people/{id}"}, "layouts": ["custom:hmtree.canvas", "map", "timeline"]}
+        person["fields"] += [{"key": k, "type": "ref", "of": "person", "many": True} for k in ["parents", "partners", "children"]]
+        mock.DEMO_VIEWS.clear(); mock.DEMO_VIEWS.update(schema="hm-views/1", theme={"scheme": args.appearance}, entities=[person])
+        mock.DEMO_CONTRACT["entities"] = [e["kind"] for e in mock.DEMO_VIEWS["entities"]]
+        mock.DEMO_PATHS = {person["list"]["path"]: person}; mock.DEMO_CONTENT["person"] = []
+        old_get, old_post = mock.H.do_GET, mock.H.do_POST
+
+        def get(h):
+            path = urlsplit(h.path).path
+            if path not in ["/demo/api/hm/trees", "/demo/api/hm/people"]: return old_get(h)
+            who = h.identity()
+            if not who: return h.send(401, {"error": "unauthenticated"})
+            user = who["sub"]; query = parse_qs(urlsplit(h.path).query)
+            reads.append({"user": user, "path": path, "query": query, "treeCount": len(trees[user])})
+            return h.send(200, {"items": trees[user] if path.endswith("trees") else [], "next": None})
+
+        def post(h):
+            if urlsplit(h.path).path != "/demo/api/hm/trees": return old_post(h)
+            who = h.identity()
+            if not who: return h.send(401, {"error": "unauthenticated"})
+            user = who["sub"]; body = h.body()
+            status = 400 if not any(w["user"] == user for w in writes) else 201
+            if body != {"name": "Invented tree"}: status = 400
+            writes.append({"user": user, "method": "POST", "path": "/demo/api/hm/trees", "body": body, "status": status})
+            if status == 400: return h.send(400, {"error": "Invented tree refusal"})
+            choice = {"id": "created-a", "title": body["name"]}; trees[user].append(choice)
+            return h.send(201, choice)
+
+        mock.H.do_GET, mock.H.do_POST = get, post
+
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    with start(ROOT, out, "three", configure=configure) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"; app = products / "Debug-iphonesimulator/HMobile.app"
+        run = helpers["expand_testroot"](plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes()), products)
+        target = list(helpers["xctestrun_targets"](run))[0]
+        target.setdefault("TestingEnvironmentVariables", {})["HM_EMPTY_TREE_PORT"] = origin.rsplit(":", 1)[1]
+        target["UITargetAppPath"] = str(app)
+        path = out / "empty-tree.xctestrun"; path.write_bytes(plistlib.dumps(run))
+        appearance = subprocess.check_output(["xcrun", "simctl", "ui", DEVICE, "appearance"], text=True).strip()
+        subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", args.appearance], check=True)
+        try:
+            for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, str(app)], ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+                subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+            with (out / "test.log").open("w") as log:
+                result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path), "-destination", "platform=iOS Simulator,id=" + DEVICE,
+                    "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "-only-testing:HMobilePinchUITests/EmptyTreeChecks" + ("/" + args.only if args.only else ""),
+                    "-resultBundlePath", str(out / "empty-tree.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        finally:
+            if appearance in ["light", "dark"]: subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", appearance], check=True)
+
+    cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.EmptyTreeChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text()))
+    expected = {args.only} if args.only else CASES
+    creating = "testRefusalRetrySelectsFirstTreeAcrossRestart" in expected
+    wanted = [{"user": "emptycreate", "method": "POST", "path": "/demo/api/hm/trees", "body": {"name": "Invented tree"}, "status": s} for s in [400, 201]] if creating else []
+    selected_reads = [r for r in reads if r["user"] == "emptycreate" and r["path"].endswith("people") and r["query"].get("tree") == ["created-a"]]
+    correct = writes == wanted and trees == {u: ([{"id": "created-a", "title": "Invented tree"}] if creating and u == "emptycreate" else []) for u in trees}
+    correct = correct and (not creating or len(selected_reads) >= 2)
+    installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+    digest = lambda p: hashlib.sha256((p / "HMobile.debug.dylib").read_bytes()).hexdigest()
+    report = {"revision": revision, "finalRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+              "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()), "initialDirty": initial_dirty,
+              "cases": cases, "writes": writes, "reads": reads, "trees": trees, "exactWritesAndState": correct,
+              "appSHA256": digest(app), "installedAppSHA256": digest(installed), "appearance": args.appearance, "exitCode": result.returncode}
+    report["passed"] = not initial_dirty and not report["dirty"] and revision == report["finalRevision"] and set(cases) == expected and all(v == "passed" for v in cases.values()) and result.returncode == 0 and correct and digest(app) == digest(installed)
+    (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({k: report[k] for k in ["revision", "cases", "exactWritesAndState", "appSHA256", "installedAppSHA256", "passed"]}))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__": raise SystemExit(main())

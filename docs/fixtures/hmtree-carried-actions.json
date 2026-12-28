@@ -1,0 +1,166 @@
+{
+  "person_fields": [
+    {
+      "key": "partners",
+      "type": "ref",
+      "of": "person",
+      "many": true,
+      "label": {
+        "en": "Partners",
+        "ru": "Супруги"
+      }
+    },
+    {
+      "key": "telegram",
+      "type": "text",
+      "label": {
+        "en": "Telegram"
+      }
+    },
+    {
+      "key": "phone",
+      "type": "text",
+      "label": {
+        "en": "Phone"
+      }
+    }
+  ],
+  "person_actions": [
+    {
+      "id": "attach_spouse",
+      "label": {
+        "en": "Attach an existing spouse",
+        "ru": "Привязать супруга"
+      },
+      "method": "POST",
+      "path": "api/hm/people/{id}/attach/spouse",
+      "form": [
+        {
+          "key": "person",
+          "type": "item",
+          "of": "person",
+          "label": "Person"
+        }
+      ]
+    },
+    {
+      "id": "links",
+      "label": {
+        "en": "Social links",
+        "ru": "Соцсети"
+      },
+      "method": "PUT",
+      "path": "api/hm/people/{id}/links",
+      "form": [
+        {
+          "key": "telegram",
+          "type": "string",
+          "label": "Telegram"
+        },
+        {
+          "key": "whatsapp",
+          "type": "string",
+          "label": "WhatsApp"
+        },
+        {
+          "key": "instagram",
+          "type": "string",
+          "label": "Instagram"
+        },
+        {
+          "key": "facebook",
+          "type": "string",
+          "label": "Facebook"
+        },
+        {
+          "key": "threads",
+          "type": "string",
+          "label": "Threads"
+        },
+        {
+          "key": "tiktok",
+          "type": "string",
+          "label": "TikTok"
+        },
+        {
+          "key": "vk",
+          "type": "string",
+          "label": "VK"
+        },
+        {
+          "key": "ok",
+          "type": "string",
+          "label": "Odnoklassniki"
+        },
+        {
+          "key": "youtube",
+          "type": "string",
+          "label": "YouTube"
+        },
+        {
+          "key": "x",
+          "type": "string",
+          "label": "X"
+        },
+        {
+          "key": "linkedin",
+          "type": "string",
+          "label": "LinkedIn"
+        },
+        {
+          "key": "viber",
+          "type": "string",
+          "label": "Viber"
+        },
+        {
+          "key": "signal",
+          "type": "string",
+          "label": "Signal"
+        },
+        {
+          "key": "email",
+          "type": "string",
+          "label": "Email"
+        },
+        {
+          "key": "phone",
+          "type": "string",
+          "label": "Phone"
+        },
+        {
+          "key": "website",
+          "type": "string",
+          "label": "Website"
+        }
+      ]
+    },
+    {
+      "id": "detach",
+      "label": {
+        "en": "Remove a relation",
+        "ru": "Убрать связь"
+      },
+      "method": "POST",
+      "path": "api/hm/people/{id}/detach",
+      "form": [
+        {
+          "key": "rel",
+          "type": "enum",
+          "choices": [
+            "parent",
+            "child",
+            "spouse"
+          ],
+          "label": "They are this person's",
+          "help": "Only the link goes; both people stay in the tree"
+        },
+        {
+          "key": "person",
+          "type": "item",
+          "of": "person",
+          "label": "Person"
+        }
+      ]
+    }
+  ]
+}

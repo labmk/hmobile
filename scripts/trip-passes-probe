@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Native carousel qualification against a public declared card feed with invented items."""
+import argparse,copy,hashlib,json,os,pathlib,plistlib,re,runpy,subprocess,threading,time
+from PIL import Image
+import zxingcpp
+from urllib.parse import urlsplit,parse_qs
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+DEVICE=os.environ.get('HM_PROBE_DEVICE','EFCF49F6-4A74-422E-B934-E97F234238B9')
+CHECKS={'testCarouselOriginalAndBack','testBarcodeRetry','testLargestCard','testMissingCardRetry','testWarmPagingAndReopen'}
+def main():
+ p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--appearance',choices=['light','dark'],default='light');p.add_argument('--only',choices=sorted(CHECKS));p.add_argument('--app',type=pathlib.Path,help='Explicit instrumented-app override for a negative control');p.add_argument('--blank-symbols',action='store_true',help='Negative control: serve white images, which must fail decoding');args=p.parse_args()
+ out=args.output.resolve();out.mkdir();reads=[];writes=[];downloads=[];failures={};mutex=threading.Lock();frozen=set();blocked=[];active=0;peak=0;ready={}
+ symbols={}
+ for kind in ['qr','aztec','pdf417']:
+  code=out/(kind+'.png');subprocess.run(['swift',str(ROOT/'scripts/pass-symbol.swift'),'INVENTED-PASS-'+kind.upper(),str(code),kind],check=True);symbols[kind]=code.read_bytes()
+ if args.blank_symbols:
+  import io
+  for kind,raw in symbols.items():
+   source=Image.open(io.BytesIO(raw));blank=io.BytesIO();Image.new('RGB',source.size,'white').save(blank,format='PNG');symbols[kind]=blank.getvalue()
+ original=b'PK\x05\x06'+b'\0'*18
+ refs=['hm://hmtrip/pass/p1','hm://hmtrip/pass/p2','hm://hmtrip/pass/p3','hm://hmtrip/pass/p4']
+ trip={'id':'t1','name':'Invented carousel trip','itinerary':[],'gaps':[],'notes':[],'pass_cards':refs,'passes':[{'path':'files/p1','mime':'application/vnd.apple.pkpass','name':'Invented-1.pkpass','bytes':len(original)}]}
+ def configure(mock):
+  declaration=json.loads((ROOT/'docs/fixtures/hmtrip-tools-views.json').read_text());declaration.pop('theme',None)
+  proposal=json.loads((ROOT/'docs/fixtures/hmtrip-pass-cards.json').read_text());declaration['entities'][0]['fields'].append(proposal['trip_field']);declaration['entities'].append(proposal['entity'])
+  mock.DEMO_VIEWS.clear();mock.DEMO_VIEWS.update(declaration);mock.DEMO_CONTRACT.update(app='hmtrip',name='HMTrip',contract='2.0',entities=[e['kind'] for e in declaration['entities']])
+  mock.DEMO_PATHS={e['list']['path']:e for e in declaration['entities']}
+  for user in ['passes','retry','large','missing','slow']:
+   mock.HMC_PEOPLE[user]=dict(mock.HMC_PEOPLE['alice'],handle=user,display='Invented '+user);mock.USERS[user]=user+'-pass'
+  old=mock.H.do_GET
+  def item(key):
+   number=int(key[-1]);return {'id':key,'title':'Invented Air — Bluehaven → Amberport' if number<3 else 'Invented Rail — Amberport → Bluehaven','who':['Invented Passenger One','Invented Passenger Two','Invented Passenger Three','Invented Passenger Four'][number-1],'ref':'I'+str(number),'icon':'flight' if number<3 else 'train','format':{1:'QR',2:'Aztec',3:'PDF417'}.get(number,'Unsupported invented format'),'symbol':'files/'+key+'/barcode.png' if number<4 else None,'message':None if number<4 else 'INVENTED-UNSUPPORTED','field1_label':'Seat','field1_value':str(number)+'A','field2_label':'Gate','field2_value':'Invented Gate B','field3_label':'Boarding','field3_value':'09:00','field4_label':'Flight','field4_value':'INV204','original':{'path':'files/'+key,'mime':'application/vnd.apple.pkpass','name':'Invented-'+str(number)+'.pkpass','bytes':len(original)}}
+  def get(h):
+   nonlocal active,peak
+   path=urlsplit(h.path).path;query=parse_qs(urlsplit(h.path).query)
+   if path.startswith('/__passes/'):
+    user=query.get('user',['slow'])[0]
+    with mutex:
+     if path=='/__passes/freeze':frozen.add(user)
+     stats={'ready':sorted(ready.get(user,set())),'blocked':len([r for r in blocked if r['user']==user]),'peak':peak}
+    return h.send(200,stats)
+   if path.startswith('/demo/api/hm/') or path.startswith('/demo/files/'):
+    who=h.identity()
+    if not who:return h.send(401,{'error':'unauthenticated'})
+    user=who['sub'];reads.append({'user':user,'path':path,'query':query,'frozen':user in frozen})
+    if user in frozen and (path.startswith('/demo/api/hm/passes') or path.endswith('/barcode.png')):
+     with mutex:blocked.append({'user':user,'path':path})
+     return h.send(503,{'error':'Invented feed disconnected after warming'})
+    if path=='/demo/api/hm/trips':return h.send(200,{'items':[trip],'next':None})
+    if path=='/demo/api/hm/trips/t1':return h.send(200,trip)
+    if path in ['/demo/api/hm/notes','/demo/api/hm/photos']:return h.send(200,{'items':[],'next':None})
+    if path=='/demo/api/hm/passes':
+     if query.get('trip')!=['t1']:return h.send(400,{'error':'A scoped trip filter is required'})
+     keys=['p2','p3','p4'] if user=='missing' else ['p1','p2','p3','p4']
+     offset=2 if query.get('after')==['rest'] else 0
+     if user=='slow':time.sleep(0.25)
+     return h.send(200,{'items':[item(key) for key in keys[offset:offset+2]],'next':'rest' if offset+2<len(keys) else None})
+    if path.startswith('/demo/api/hm/passes/') or (path.startswith('/demo/files/') and path.endswith('/barcode.png')):
+     key=path.split('/')[-2] if path.endswith('/barcode.png') else path.rsplit('/',1)[1]
+     if path.endswith('/barcode.png'):
+      failure_key=user+':image:'+key;failures[failure_key]=failures.get(failure_key,0)+1
+      # 500, not 503: read recovery retries 502/503/504 by itself, so a 503 never reaches Retry (hmobile#264).
+      if user=='retry' and key=='p1' and failures[failure_key]==1:return h.send(500,{'error':'Invented symbol interruption'})
+      body,mime=symbols[{'p1':'qr','p2':'aztec','p3':'pdf417'}[key]],'image/png';downloads.append({'user':user,'path':path,'sha256':hashlib.sha256(body).hexdigest(),'authenticated':True})
+     elif key in ['p1','p2','p3','p4']:
+      failure_key=user+':card:'+key;failures[failure_key]=failures.get(failure_key,0)+1
+      if user=='missing' and key=='p1' and failures[failure_key]==1:return h.send(404,{'error':'Invented card missing'})
+      return h.send(200,item(key))
+     else:return h.send(404,{'error':'gone'})
+    elif path.startswith('/demo/files/'):
+     body,mime=original,'application/vnd.apple.pkpass';downloads.append({'user':user,'path':path,'sha256':hashlib.sha256(body).hexdigest(),'authenticated':True})
+    else:return h.send(404,{'error':'No invented route'})
+    tracked=path.endswith('/barcode.png')
+    if tracked:
+     with mutex:active+=1;peak=max(peak,active)
+    try:
+     if tracked and user=='slow':time.sleep(2)
+     h.send_response(200);h.send_header('Content-Type',mime);h.send_header('Content-Length',str(len(body)));h.end_headers();h.wfile.write(body)
+     if tracked:
+      with mutex:ready.setdefault(user,set()).add(key)
+    finally:
+     if tracked:
+      with mutex:active-=1
+    return
+   return old(h)
+  mock.H.do_GET=get
+  for method in ['POST','PATCH','DELETE']:
+   prior=getattr(mock.H,'do_'+method)
+   def mutate(h,method=method,prior=prior):
+    if h.path.startswith('/demo/'):
+     writes.append({'method':method,'path':h.path});return h.send(400,{'error':'Reads must never write'})
+    return prior(h)
+   setattr(mock.H,'do_'+method,mutate)
+ helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'));start=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))['start'];revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+ with start(ROOT,out,'three',configure=configure) as (origin,_):
+  products=args.runner.resolve()/'Build/Products';config=plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes());config=helpers['expand_testroot'](config,products);target=list(helpers['xctestrun_targets'](config))[0];target.setdefault('TestingEnvironmentVariables',{})['HM_PASS_PORT']=origin.rsplit(':',1)[1];app_path=args.app.resolve() if args.app else products/'Debug-iphonesimulator/HMobile.app';target['UITargetAppPath']=str(app_path);target['DependentProductPaths']=[str(app_path) if pathlib.Path(p).resolve()==(products/'Debug-iphonesimulator/HMobile.app').resolve() else p for p in target.get('DependentProductPaths',[])];run=out/'passes.xctestrun';run.write_bytes(plistlib.dumps(config))
+  appearance=subprocess.check_output(['xcrun','simctl','ui',DEVICE,'appearance'],text=True).strip();subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',args.appearance],check=True)
+  try:
+   for command in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,check=command[0]!='uninstall')
+   with (out/'test.log').open('w') as log:result=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(run),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/TripPassChecks'+('/'+args.only if args.only else ''),'-resultBundlePath',str(out/'passes.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+  finally:
+   if appearance in ['light','dark']:subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',appearance],check=True)
+ cases=dict(re.findall(r"Test Case '-\[HMobilePinchUITests.TripPassChecks (\w+)\]' (passed|failed)",(out/'test.log').read_text()));expected={args.only} if args.only else CHECKS
+ report={'revision':revision,'finalRevision':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),'dirty':bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT).strip()),'scope':'Live public hmtrip#144 metadata; invented items; no physical acceptance','cases':cases,'reads':reads,'writes':writes,'downloads':downloads,'appSHA256':hashlib.sha256((app_path/'HMobile.debug.dylib').read_bytes()).hexdigest(),'appOverride':str(args.app) if args.app else None,'appearance':args.appearance,'testExitCode':result.returncode}
+ attachments=out/'attachments'
+ subprocess.run(['xcrun','xcresulttool','export','attachments','--path',str(out/'passes.xcresult'),'--output-path',str(attachments)],check=True,stdout=subprocess.DEVNULL)
+ scans=[]
+ for test in json.loads((attachments/'manifest.json').read_text()):
+  for attachment in test['attachments']:
+   name=attachment['suggestedHumanReadableName']
+   if not name.startswith('symbol-'):continue
+   kind=next((kind for kind in ['pdf417','aztec','qr'] if kind in name),None)
+   path=attachments/attachment['exportedFileName'];image=Image.open(path)
+   decoded=zxingcpp.read_barcodes(image)
+   payload='INVENTED-PASS-'+kind.upper()
+   scans.append({'test':test['testIdentifier'],'file':path.name,'kind':kind,'size':image.size,'expected':payload,'decoded':[r.text for r in decoded],'passed':any(r.text==payload for r in decoded)})
+ expected_scans={'testCarouselOriginalAndBack':3,'testBarcodeRetry':1,'testMissingCardRetry':1,'testLargestCard':1,'testWarmPagingAndReopen':3}
+ warm_reads=[r for r in reads if r['user']=='slow']
+ report['warmAssertions']={'noBlockedReads':not blocked,'boundedSymbolConcurrency':peak<=3,'noWarmDetailReads':not any(r['path'].startswith('/demo/api/hm/passes/') for r in warm_reads),'scopedPagination':len([r for r in warm_reads if r['path']=='/demo/api/hm/passes'])==2 if warm_reads else True,'noOriginalPrefetch':not any(r['path'].startswith('/demo/files/') and not r['path'].endswith('/barcode.png') and not r['frozen'] for r in warm_reads)}
+ report['blocked']=blocked;report['peakSymbolConcurrency']=peak
+ installed=pathlib.Path(subprocess.check_output(['xcrun','simctl','get_app_container',DEVICE,'com.arzumani.hmobile','app'],text=True).strip())
+ report['installedAppSHA256']=hashlib.sha256((installed/'HMobile.debug.dylib').read_bytes()).hexdigest()
+ report['installedBinaryMatches']=report['installedAppSHA256']==report['appSHA256']
+ report['scans']=scans
+ report['scanner']={'library':'zxing-cpp','pillow':Image.__version__,'blankSymbolMutation':args.blank_symbols}
+ report['scanPassed']=len(scans)==sum(expected_scans[c] for c in expected) and all(s['passed'] for s in scans)
+ report['passed']=not report['dirty'] and revision==report['finalRevision'] and result.returncode==0 and set(cases)==expected and all(v=='passed' for v in cases.values()) and not writes and report['scanPassed'] and all(report['warmAssertions'].values()) and report['installedBinaryMatches']
+ (out/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({k:report[k] for k in ['revision','cases','scope','passed']}));return 0 if report['passed'] else 1
+if __name__=='__main__':raise SystemExit(main())

@@ -1,0 +1,6 @@
+#include "Share.xcconfig"
+
+PRODUCT_NAME = HMWidgets
+PRODUCT_BUNDLE_IDENTIFIER = $(HM_BUNDLE_ID).widgets
+INFOPLIST_FILE = Config/Widgets-Info.plist
+APPLICATION_EXTENSION_API_ONLY = YES

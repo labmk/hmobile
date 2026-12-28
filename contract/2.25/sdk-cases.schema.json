@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/labmk/hmkit/main/contract/sdk-cases.schema.json",
+  "title": "hm-sdk-cases/1",
+  "description": "SDK conformance cases (spec.md §14): language-neutral data every client SDK runs through its real public operations against a fresh mock-hmc --test-control. The operation vocabulary and the matchers are closed: a runner fails a case naming one it does not know.",
+  "type": "object",
+  "required": ["format", "contract", "operations", "fixtures", "cases"],
+  "additionalProperties": false,
+  "properties": {
+    "format": {"enum": ["hm-sdk-cases/1"]},
+    "about": {"type": "string"},
+    "contract": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$", "description": "the contract minor these cases describe; equals the schema's SUPPORTED"},
+    "operations": {
+      "type": "object",
+      "description": "op name -> what it does and what it answers; the closed vocabulary",
+      "additionalProperties": {"$ref": "#/$defs/operation"}
+    },
+    "receipt": {"type": "string", "description": "the normalized Receipt, in words"},
+    "substitutes": {"type": "string", "description": "the closed substitute vocabulary, in words"},
+    "files": {"type": "object", "description": "named upload contents: {name, type, text}", "additionalProperties": {"$ref": "#/$defs/file"}},
+    "matchers": {"type": "string", "description": "the closed matcher vocabulary, in words"},
+    "fixtures": {"type": "object", "description": "named documents a case refers to by name"},
+    "cases": {"type": "array", "items": {"$ref": "#/$defs/case"}}
+  },
+  "$defs": {
+    "file": {
+      "type": "object",
+      "required": ["name", "type", "text"],
+      "additionalProperties": false,
+      "properties": {"name": {"type": "string"}, "type": {"type": "string"}, "text": {"type": "string", "description": "the bytes, as UTF-8"}}
+    },
+    "operation": {
+      "type": "object",
+      "required": ["does", "args", "result"],
+      "additionalProperties": false,
+      "properties": {
+        "does": {"type": "string"},
+        "args": {"type": "object", "description": "arg name -> 'required ...' or 'optional ...'"},
+        "result": {"type": "string", "description": "the normalized result a runner compares, in words"}
+      }
+    },
+    "case": {
+      "type": "object",
+      "required": ["id", "spec", "since", "title", "steps"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z][a-z0-9]*(\\.[a-z0-9][a-z0-9-]*)+$"},
+        "spec": {"type": "string", "pattern": "^§[0-9]+", "description": "the spec.md section the case checks"},
+        "since": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+$", "description": "the minor that introduced the behaviour"},
+        "title": {"type": "string"},
+        "mock": {"type": "array", "items": {"enum": ["--fresh"]}, "description": "extra mock-hmc flags; --test-control is always given"},
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}}
+      }
+    },
+    "step": {
+      "type": "object",
+      "required": ["op"],
+      "additionalProperties": false,
+      "properties": {
+        "op": {"type": "string"},
+        "as": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "the handle the step's result is bound to"},
+        "args": {"type": "object"},
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}, "description": "concurrent only"},
+        "expect": {"$ref": "#/$defs/expect"}
+      }
+    },
+    "expect": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "no expect: the step must succeed. result: it succeeds and its normalized result matches. error: it fails with that category (and status, for http).",
+      "properties": {
+        "result": {},
+        "error": {"enum": ["unauthenticated", "forbidden", "http", "contract", "decoding", "transport"]},
+        "status": {"type": "integer", "minimum": 100}
+      }
+    }
+  }
+}

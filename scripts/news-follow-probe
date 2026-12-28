@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""HMNews's native Follow against HMNews itself: the pinned mock HMC signs in, and everything of the app goes to a real
+HMNews with its own suite's invented feeds. `--serve` only keeps the stand up, for a look by hand or from Android."""
+import argparse
+import json
+import pathlib
+import runpy
+import subprocess
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", type=pathlib.Path, required=True)
+    p.add_argument("--hmnews", type=pathlib.Path, required=True, help="a checkout of HMNews 0.18.0 or later")
+    p.add_argument("--python", type=pathlib.Path, required=True, help="an interpreter with that checkout's requirements")
+    p.add_argument("--runner", type=pathlib.Path, help="derived data of build-for-testing")
+    p.add_argument("--serve", action="store_true")
+    p.add_argument("--only", help="one test method")
+    args = p.parse_args()
+    out = args.output.resolve()
+    out.mkdir()
+    writes, state = [], {}
+    (out / "data").mkdir()
+    app = runpy.run_path(str(ROOT / "scripts/app_stand.py"))
+    news = [args.python, ROOT / "scripts/news-stand.py", args.hmnews, out / "data"]
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    with app["server"](news, out / "hmnews.log") as port, start(ROOT, out, "three", configure=app["proxied"](
+            port, writes, state, app="demo", product="hmnews", name="HMNews", watched="/items/(thread|rule)(/|$)")) as (origin, _):
+        if args.serve:
+            app["serve"](out, origin)
+        code, cases = app["checks"](args.runner, out, "NewsFollowChecks", {"HM_NEWS_PORT": origin.rsplit(":", 1)[1]}, args.only)
+        # Each was asked for once: a form that saves twice or a removal nobody confirmed shows here.
+        did = [(w["method"], w["path"].rsplit("/items/", 1)[1].split("/")[0], w["status"]) for w in writes]
+        report = {"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+                  "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),
+                  "hmnews": (args.hmnews / "VERSION").read_text().strip(), "cases": cases, "writes": writes,
+                  "eachWriteOnce": sorted(did) == sorted([("POST", "thread", 201), ("PATCH", "thread", 200), ("DELETE", "thread", 204),
+                                                          ("POST", "rule", 201), ("POST", "rule", 201), ("POST", "thread", 201)])}
+        report["passed"] = not report["dirty"] and code == 0 and len(cases) == 3 and set(cases.values()) == {"passed"} and report["eachWriteOnce"]
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report))
+        return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

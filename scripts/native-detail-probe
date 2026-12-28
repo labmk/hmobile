@@ -1,0 +1,607 @@
+#!/usr/bin/env python3
+"""Exercise native detail navigation with invented records or the Test HMC member fixture."""
+import argparse
+import contextlib
+from datetime import datetime, timedelta, timezone
+import json
+import pathlib
+import plistlib
+import runpy
+import secrets
+import subprocess
+import sys
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs, urlsplit
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+BUNDLE = "com.arzumani.hmobile"
+
+
+def field(key, label, type_="text", **properties):
+    return {"key": key, "label": {"en": label}, "type": type_, **properties}
+
+
+def finance_fixture(mock, requests):
+    month = {"kind": "month", "title": {"en": "Months"}, "layouts": ["list"],
+             "list": {"path": "api/hm/months", "page": "cursor"}, "detail": {"path": "api/hm/months/{id}"},
+             "fields": [field("title", "Month", role="title"), field("in", "Income", "number"),
+                        field("out", "Spending", "number"), field("left", "Remaining", "number"),
+                        field("out_living", "Living", "number"), field("net_end", "Net balance", "number")]}
+    booking = {"kind": "txn", "title": {"en": "Bookings"}, "layouts": ["list"],
+               "list": {"path": "api/hm/bookings", "page": "cursor",
+                        "filters": [{"key": key} for key in ["month", "way", "group"]]},
+               "detail": {"path": "api/hm/bookings/{id}"},
+               "fields": [field("title", "Booking", role="title"), field("date", "Booked", "date", role="date"),
+                          field("amount", "Amount", "number"), field("month", "Month", "ref", of="month"),
+                          field("way", "Direction", "enum", choices=["in", "out"]),
+                          field("group", "Group", "enum", choices=["living"])]}
+    mock.DEMO_CONTRACT.update(app="hmfin", name="HMFin", entities=["month", "txn"])
+    mock.DEMO_VIEWS.update(entities=[month, booking])
+    mock.DEMO_PATHS = {entity["list"]["path"]: entity for entity in [month, booking]}
+    mock.DEMO_CONTENT["month"] = [
+        {"id": "2026-10", "title": "2026-10", "in": 3200, "out": 7, "left": 3193, "out_living": 7, "net_end": None}]
+    rows = [{"id": f"living-{i}", "title": f"Fixture Living {i}", "date": "2026-10-12",
+             "amount": -1, "way": "out", "group": "living", "month": "2026-10"} for i in range(1, 8)]
+    income = {"id": "income-1", "title": "Fixture Income", "date": "2026-10-02",
+              "amount": 3200, "way": "in", "month": "2026-10"}
+    mock.DEMO_CONTENT["txn"] = [income, *rows]
+    original_get = mock.H.do_GET
+
+    def get(handler):
+        url = urlsplit(handler.path)
+        if url.path == "/demo/api/hm/bookings":
+            if not handler.identity():
+                return handler.send(401, {"error": "unauthenticated"})
+            query = {key: values[0] for key, values in parse_qs(url.query).items()}
+            requests.append(query)
+            if query.get("month") != "2026-10":
+                return handler.send(400, {"error": "wrong month scope"})
+            if query.get("way") == "in" and "group" not in query:
+                return handler.send(200, {"items": [income], "next": None})
+            if query.get("way") == "out" and query.get("group") == "living":
+                if query.get("after") == "living-5":
+                    return handler.send(200, {"items": rows[5:], "next": None})
+                if "after" not in query and query.get("limit") == "25":
+                    return handler.send(200, {"items": rows[:5], "next": "living-5"})
+            return handler.send(400, {"error": "wrong drill-down scope"})
+        return original_get(handler)
+
+    mock.H.do_GET = get
+
+
+def finance_records_fixture(mock, requests, carried=False):
+    """Documents, Watch and a booking's category as HMFin 2.25 declares them, over invented rows."""
+    finance_fixture(mock, [])
+    month, booking = mock.DEMO_VIEWS["entities"]
+    month["fields"].insert(5, field("out_food", "Food", "number"))
+    booking["fields"] += [field("currency", "Currency"), field("category", "Category")]
+    booking["fields"][5]["choices"] = ["living", "food"]
+    booking["actions"] = [{"id": "category", "method": "PATCH", "path": "api/hm/items/txn/{id}",
+                           "label": {"en": "Change category"},
+                           "form": [{"key": "category", "type": "enum", "label": "Category",
+                                     "choices": ["Fixture Food", "Fixture Living"]}]}]
+    delete = lambda kind: {"id": "delete", "method": "DELETE", "path": f"api/hm/items/{kind}/{{id}}", "label": {"en": "Delete"}}
+    document = {"kind": "document", "title": {"en": "Documents"}, "icon": "document", "layouts": ["list"],
+                "list": {"path": "api/hm/documents", "page": "cursor", "filters": [{"key": "state"}, {"key": "type"}]},
+                "detail": {"path": "api/hm/documents/{id}"},
+                "fields": [field("title", "Document", role="title"),
+                           field("type", "Kind", "enum", role="subtitle", choices=["invoice", "tax_notice"]),
+                           field("date", "Date", "date", role="date"),
+                           field("state", "State", "enum", choices=["proposed", "accepted"]),
+                           field("problem", "Problem"), field("amount", "Amount", "number"), field("currency", "Currency")],
+                "actions": [{"id": "new", "method": "POST", "path": "api/hm/items/document", "label": {"en": "New document"},
+                             "form": [{"key": "file", "type": "file", "label": "File", "accepts": ["application/pdf"],
+                                       "max_bytes": 1000000}]}, delete("document")]}
+    watch = {"kind": "watch", "title": {"en": "Watch"}, "icon": "news", "layouts": ["list"],
+             "list": {"path": "api/hm/watch", "page": "cursor"}, "detail": {"path": "api/hm/watch/{id}"},
+             "fields": [field("title", "Headline", role="title"), field("published", "Published", "datetime", role="date"),
+                        field("summary", "Summary"), field("machine", "Written by a model", "bool"),
+                        field("sources", "Sources", "uri", many=True), field("topic", "Topic", "uri")],
+             "actions": [delete("watch")]}
+    entities = [month, booking, document, watch]
+    mock.DEMO_VIEWS["entities"] = entities
+    mock.DEMO_PATHS = {entity["list"]["path"]: entity for entity in entities}
+    months = mock.DEMO_CONTENT["month"]
+    months[0]["out_food"] = 0
+    rows = mock.DEMO_CONTENT["txn"]
+    for row in rows:
+        row.update(currency="EUR", category=None if row["way"] == "in" else "Fixture Living")
+    documents = mock.DEMO_CONTENT["document"] = [
+        {"id": "2", "title": "Fixture notice", "type": "tax_notice", "date": "2026-10-09", "state": "proposed",
+         "problem": "Fixture sum differs", "amount": 12.5, "currency": "CHF"},
+        {"id": "1", "title": "Fixture invoice", "type": "invoice", "date": "2026-10-03", "state": "accepted",
+         "amount": 7, "currency": "EUR"}]
+    notes = mock.DEMO_CONTENT["watch"] = [
+        {"id": "1", "title": "Fixture rate change", "published": "2026-10-11T08:00:00Z", "summary": "Invented summary.",
+         "machine": True, "sources": ["https://example.com/one", "https://example.org/two"], "topic": "hm://hmnews/topic/1"}]
+    kinds = ["month", "txn", "document", "watch"]
+    mock.DEMO_CONTRACT.update(entities=kinds)
+    if carried:
+        mock.DEMO_CONTRACT.update(app="demo", contract="2.30", sync={"url": "api/v1/sync", "kinds": kinds, "stage": "api/v1/stage"})
+        apps = mock.hmc_apps
+        mock.hmc_apps = lambda sub: [{**row, "product": "hmfin"} for row in apps(sub)]
+        for kind in kinds:
+            for row in mock.DEMO_CONTENT[kind]:
+                mock.sync_bump(f"hm://demo/{kind}/{row['id']}")
+    offline = False
+    sent = threading.Event()
+    original = {verb: getattr(mock.H, verb, None) for verb in ("do_GET", "do_POST", "do_PATCH", "do_DELETE")}
+
+    def dropped(handler):
+        try:
+            handler.connection.shutdown(2)
+        except OSError:
+            pass
+        handler.close_connection = True
+
+    def bump(kind, ident, deleted=False):
+        if carried:
+            mock.sync_bump(f"hm://demo/{kind}/{ident}", deleted=deleted)
+
+    def get(handler):
+        nonlocal offline
+        url = urlsplit(handler.path)
+        if url.path in {"/__fin/offline", "/__fin/online"}:
+            offline = url.path.endswith("offline")
+            sent.clear()
+            return handler.send(200, {})
+        if url.path == "/__fin/sent":
+            return handler.send(200 if sent.wait(30) else 504, {})
+        if offline:
+            return dropped(handler)
+        lists = {"/demo/api/hm/bookings": rows, "/demo/api/hm/documents": documents, "/demo/api/hm/watch": notes}
+        if url.path not in lists:
+            return original["do_GET"](handler)
+        if not handler.identity():
+            return handler.send(401, {"error": "unauthenticated"})
+        query = {key: values[0] for key, values in parse_qs(url.query).items() if key not in {"limit", "after"}}
+        found = [row for row in lists[url.path] if all(row.get(key) == value for key, value in query.items())]
+        return handler.send(200, {"items": found, "next": None})
+
+    def post(handler):
+        """New document: the staged file becomes a waiting document, as in HMFin."""
+        if offline:
+            return dropped(handler)
+        if urlsplit(handler.path).path != "/demo/api/hm/items/document":
+            return original["do_POST"](handler)
+        who = handler.identity()
+        if not who:
+            return handler.send(401, {"error": "unauthenticated"})
+
+        def run(body):
+            status, stage = mock.stage_get(who["sub"], str(body.get("file")))
+            if set(body) != {"file"} or status != 200:
+                return 400, {"error": "no such staged file"}
+            requests.append(["POST", "document", stage["name"], stage["mime"], stage["bytes"]])
+            row = {"id": "3", "title": stage["name"], "type": "invoice", "state": "proposed"}
+            documents.insert(0, row)
+            bump("document", "3")
+            mock.STAGES[(who["sub"], stage["id"])]["attached"] = "hm://demo/document/3"
+            return 201, row
+        return handler.sync_write(who, None, run, made="document")
+
+    def write(verb):
+        def handle(handler):
+            url = urlsplit(handler.path)
+            parts = url.path.split("/")
+            if offline:
+                return dropped(handler)
+            if not url.path.startswith("/demo/api/hm/items/") or len(parts) != 7:
+                return original[verb](handler)
+            who = handler.identity()
+            if not who:
+                return handler.send(401, {"error": "unauthenticated"})
+            kind, ident = parts[5:]
+            held = mock.DEMO_CONTENT[kind]
+            row = next((row for row in held if row["id"] == ident), None)
+            if row is None:
+                return handler.send(404, {"error": "unknown item"})
+
+            def run(body):
+                requests.append([handler.command, kind, ident, body, bool(handler.headers.get("Idempotency-Key"))])
+                if verb == "do_DELETE":
+                    held.remove(row)
+                    bump(kind, ident, deleted=True)
+                    sent.set()
+                    return 204, None
+                if set(body) != {"category"}:
+                    return 400, {"error": "a JSON object with category"}
+                row.update(category=body["category"], group="food" if "Food" in body["category"] else "living")
+                for group in ("living", "food"):
+                    months[0]["out_" + group] = -sum(r["amount"] for r in rows if r.get("group") == group)
+                bump(kind, ident)
+                bump("month", months[0]["id"])
+                sent.set()
+                return 200, row
+            return handler.sync_write(who, f"hm://demo/{kind}/{ident}", run)
+        return handle
+
+    mock.H.do_GET = get
+    mock.H.do_POST = post
+    mock.H.do_PATCH, mock.H.do_DELETE = write("do_PATCH"), write("do_DELETE")
+
+
+@contextlib.contextmanager
+def credentials():
+    login = json.load(sys.stdin)
+    path = "/" + secrets.token_urlsafe(27)
+
+    class Bridge(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            if self.path != path or not login:
+                self.send_error(404)
+                return
+            body = json.dumps(login).encode()
+            login.clear()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), Bridge) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        try:
+            yield f"127.0.0.1:{server.server_port}{path}"
+        finally:
+            login.clear()
+            server.shutdown()
+
+
+def news_fixture(mock):
+    topic = {"kind": "topic", "title": {"en": "Now"}, "layouts": ["list"],
+             "list": {"path": "api/hm/topics", "page": "cursor"}, "detail": {"path": "api/hm/topics/{id}"},
+             "fields": [field("title", "Topic", role="title"), field("summary", "Digest (machine-written)"),
+                        field("source", "First source", "uri")]}
+    mock.DEMO_CONTRACT.update(app="hmnews", name="HMNews", entities=["topic"])
+    mock.DEMO_VIEWS.update(entities=[topic])
+    mock.DEMO_PATHS = {topic["list"]["path"]: topic}
+    mock.DEMO_CONTENT["topic"] = [{"id": "1", "title": "Fixture Harbour", "summary": "Invented story digest.",
+                                   "source": "https://example.com/hmnews-fixture/harbour/1"}]
+
+
+def thread_fixture(mock, requests, carried=False, article_search=False):
+    news_fixture(mock)
+    topic = mock.DEMO_VIEWS["entities"][0]
+    choice = {"key": "thread", "label": {"en": "Thread"}, "path": "api/hm/threads"}
+    topic["list"]["filters"] = [choice]
+    threads = [{"id": "1", "title": "Harbour"}, {"id": "2", "title": "Orchard"}]
+    stories = {row["id"]: [{"id": f"{row['id']}-{i}", "title": f"{row['title']} story {i}"}
+                            for i in range(1, 21)] for row in threads}
+    bulletin = {"id": "now", "title": "Shared bulletin"}
+    counts = {None: 5, "1": 3, "2": 1}
+    offline = False
+    publisher_opened = threading.Event()
+    read_sent = threading.Event()
+
+    if carried or article_search:
+        topic["fields"].append(field("read", "Read", "bool"))
+        topic["actions"] = [{"id": "read", "label": {"en": "Mark read"}, "method": "POST",
+                             "path": "api/hm/items/topic/{id}"}]
+        for rows in stories.values():
+            for item in rows:
+                item["read"] = False
+    if article_search:
+        topic["list"]["search"] = True
+        stories["1"][0]["source"] = "file:///unusable"
+    if carried or article_search:
+        stories["1"][0]["summary"] = "Invented Harbour café digest."
+        stories["2"][0]["summary"] = "Invented Orchard café digest."
+    if carried:
+        stories["2"][0]["source"] = "https://example.com/hmnews-fixture/orchard/1"
+        choice.update(of="thread", default_label={"en": "Latest"}, seen="api/hm/threads/seen")
+        topic["list"]["window"] = 60
+        topic["fields"] += [field("thread", "Threads", "ref", of="thread", many=True),
+                            field("updated", "Updated", "datetime", role="date")]
+        thread = {"kind": "thread", "title": {"en": "Threads"}, "layouts": ["list"],
+                  "list": {"path": "api/hm/items/thread", "page": "cursor"},
+                  "detail": {"path": "api/hm/items/thread/{id}"},
+                  "fields": [field("name", "Name", role="title"), field("order", "Order", "number")]}
+        mock.DEMO_VIEWS["entities"].append(thread)
+        mock.DEMO_CONTRACT.update(app="demo", contract="2.30", entities=["topic", "thread"],
+                                  sync={"url": "api/v1/sync", "kinds": ["topic", "thread"]})
+        apps = mock.hmc_apps
+        mock.hmc_apps = lambda sub: [{**row, "product": "hmnews"} for row in apps(sub)]
+        mock.DEMO_CONTENT["thread"] = [
+            {"id": row["id"], "name": row["title"], "order": index}
+            for index, row in reversed(list(enumerate(threads)))
+        ]
+        for thread_id, rows in stories.items():
+            for row in rows:
+                row["thread"] = [f"hm://demo/thread/{thread_id}"]
+        mock.DEMO_CONTENT["topic"] = [bulletin, *stories["1"], *stories["2"]]
+        now = datetime.now(timezone.utc)
+        for index, row in enumerate(mock.DEMO_CONTENT["topic"]):
+            row["updated"] = (now - timedelta(minutes=index)).isoformat()
+        for kind in ("topic", "thread"):
+            for row in mock.DEMO_CONTENT[kind]:
+                mock.sync_bump(f"hm://demo/{kind}/{row['id']}")
+    original_get = mock.H.do_GET
+    original_post = mock.H.do_POST
+
+    def disconnect(handler):
+        try:
+            handler.connection.shutdown(2)
+        except OSError:
+            pass
+        handler.close_connection = True
+
+    def get(handler):
+        nonlocal offline
+        url = urlsplit(handler.path)
+        if carried and url.path == "/__news/offline":
+            offline = True
+            return handler.send(200, {})
+        if carried and url.path == "/__news/online":
+            offline = False
+            return handler.send(200, {})
+        if url.path == "/__news/read-sent":
+            return handler.send(200 if read_sent.wait(30) else 504, {})
+        if offline:
+            return disconnect(handler)
+        if article_search and url.path == "/__news/publisher-ready":
+            return handler.send(200 if publisher_opened.wait(12) else 504, {})
+        if article_search and url.path.startswith("/__news/publisher/"):
+            requests.append(["publisher", url.path.rsplit("/", 1)[-1], bool(handler.headers.get("Authorization"))])
+            publisher_opened.set()
+            raw = b"<!doctype html><meta name=viewport content='width=device-width'><h1>Fixture publisher article</h1>"
+            handler.send_response(200)
+            handler.send_header("Content-Type", "text/html")
+            handler.send_header("Content-Length", str(len(raw)))
+            handler.end_headers()
+            return handler.wfile.write(raw)
+        if article_search and url.path.startswith("/demo/api/hm/topics/"):
+            if not handler.identity():
+                return handler.send(401, {"error": "unauthenticated"})
+            ident = url.path.rsplit("/", 1)[-1]
+            row = next((item for items in stories.values() for item in items if item["id"] == ident), None)
+            return handler.send(200, row) if row else handler.send(404, {"error": "unknown topic"})
+        if url.path not in {"/demo/api/hm/threads", "/demo/api/hm/topics"}:
+            return original_get(handler)
+        if not handler.identity():
+            return handler.send(401, {"error": "unauthenticated"})
+        if url.path.endswith("/threads"):
+            result = {"items": threads}
+            if carried:
+                result = {"items": [dict(row, unread=counts[row["id"]]) for row in threads],
+                          "unread": counts[None]}
+            return handler.send(200, result)
+        query = parse_qs(url.query)
+        thread = query.get("thread", [None])[0]
+        q = query.get("q", [""])[0]
+        if article_search and q:
+            requests.append(["search", thread, q])
+        else:
+            requests.append(["list", thread] if carried or article_search else thread)
+        if thread is None:
+            rows = [bulletin, *stories["1"], *stories["2"]]
+        elif thread in stories:
+            rows = stories[thread]
+        else:
+            return handler.send(404, {"error": "unknown thread"})
+        if article_search:
+            if q.lower() in {"cafe", "café"}:
+                rows = [item for item in rows if "café" in item.get("summary", "")]
+            elif q:
+                rows = []
+            origin = "http://" + handler.headers["Host"]
+            rows = [dict(item, source=f"{origin}/__news/publisher/{item['id']}")
+                    if item["id"].startswith("1-") and item["id"] != "1-1" else item for item in rows]
+        return handler.send(200, {"items": rows, "next": None})
+
+    def post(handler):
+        url = urlsplit(handler.path)
+        if (carried or article_search) and url.path.startswith("/demo/api/hm/items/topic/"):
+            if offline:
+                return disconnect(handler)
+            who = handler.identity()
+            if not who:
+                return handler.send(401, {"error": "unauthenticated"})
+            ident = url.path.rsplit("/", 1)[-1]
+            row = next((item for items in stories.values() for item in items if item["id"] == ident), None)
+            if row is None:
+                return handler.send(404, {"error": "unknown topic"})
+            uri = f"hm://demo/topic/{ident}"
+            def read(body):
+                if body:
+                    return 400, {"error": "read takes no form"}
+                requests.append(["read", ident, bool(handler.headers.get("Idempotency-Key")),
+                                 handler.headers.get("If-Match")])
+                if not row["read"]:
+                    row["read"] = True
+                    mock.sync_bump(uri)
+                read_sent.set()
+                return 200, row
+            return handler.sync_write(who, uri, read)
+        if not carried or url.path != "/demo/api/hm/threads/seen":
+            return disconnect(handler) if offline else original_post(handler)
+        thread = parse_qs(url.query).get("thread", [None])[0]
+        requests.append(["offline seen" if offline else "seen", thread])
+        if offline:
+            return disconnect(handler)
+        if not handler.identity():
+            return handler.send(401, {"error": "unauthenticated"})
+        if thread not in counts:
+            return handler.send(404, {"error": "unknown thread"})
+        counts[thread] = 0
+        return handler.send(204)
+
+    mock.H.do_GET = get
+    mock.H.do_POST = post
+
+
+def slide_fixture(mock):
+    # The demo's sync log contains only its original photo IDs. Keep this synthetic
+    # gallery on its full list so the test can cross virtualized rows and scroll.
+    mock.DEMO_CONTRACT.pop("sync", None)
+    photo = mock.DEMO_VIEWS["entities"][0]
+    photo["layouts"] = ["gallery", "list"]
+    photo["actions"] = [
+        {"id": "delete", "label": {"en": "Delete"}, "method": "DELETE", "path": "api/v1/photos/{id}", "many": True}
+    ]
+
+
+PICKED = b"%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj\n2 0 obj<</Type/Pages/Count 1/Kids[3 0 R]>>endobj\n" \
+         b"3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n"
+
+
+@contextlib.contextmanager
+def picked_file(device):
+    """An invented document in the Simulator's On My iPhone folder, gone again afterwards."""
+    groups = subprocess.check_output(["xcrun", "simctl", "get_app_container", device, "com.apple.DocumentsApp", "groups"], text=True)
+    local = next(line.split("\t", 1)[1] for line in groups.splitlines()
+                 if line.startswith("group.com.apple.FileProvider.LocalStorage\t"))
+    path = pathlib.Path(local) / "File Provider Storage" / "hm-fixture.pdf"
+    if path.exists() and path.read_bytes() != PICKED:
+        raise SystemExit("The Simulator already holds another hm-fixture.pdf")
+    path.parent.mkdir(exist_ok=True)
+    path.write_bytes(PICKED)
+    try:
+        yield
+    finally:
+        if path.exists() and path.read_bytes() == PICKED:
+            path.unlink()
+
+
+def run(args, origin, bridge=None):
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    products = args.runner.resolve() / "Build/Products"
+    config = plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes())
+    config = helpers["expand_testroot"](config, products)
+    target = next(iter(helpers["xctestrun_targets"](config)))
+    environment = target.setdefault("TestingEnvironmentVariables", {})
+    environment.update(HM_DETAIL_ADDRESS=urlsplit(origin).netloc)
+    if bridge:
+        environment["HM_DETAIL_LOGIN_BRIDGE"] = bridge
+    else:
+        environment["HM_DETAIL_LOCAL"] = "1"
+    if args.fallback:
+        environment["HM_DETAIL_FALLBACK"] = "1"
+    if args.carried:
+        environment["HM_DETAIL_CARRIED"] = "1"
+    if args.large:
+        environment["HM_DETAIL_LARGE"] = "1"
+    target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+    test_config = args.output / "native-detail.xctestrun"
+    test_config.write_bytes(plistlib.dumps(config))
+    try:
+        for command, check in [
+            (["uninstall", args.device, BUNDLE], False),
+            (["install", args.device, target["UITargetAppPath"]], True),
+            (["privacy", args.device, "revoke", "photos", BUNDLE], True),
+            (["ui", args.device, "appearance", "dark" if args.large else "light"], True),
+        ]:
+            subprocess.run(["xcrun", "simctl", *command], check=check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        with (args.output / "test.log").open("w") as log:
+            if args.slide_selection:
+                method = "testSlideSelection"
+            elif args.news_interactions:
+                method = "testNewsArticleAndSearch"
+            elif args.carried_threads:
+                method = "testCarriedNewsThreads"
+            elif args.finance_records:
+                method = "testFinanceNewDocument" if args.new_document else "testFinanceRecords"
+            else:
+                method = "testNewsThreads" if args.threads else "testNews" if args.news else "testFinance"
+            return subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(test_config),
+                                   "-destination", f"platform=iOS Simulator,id={args.device}",
+                                   "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
+                                   "-only-testing:HMobilePinchUITests/NativeDetailChecks/" + method,
+                                   "-resultBundlePath", str(args.output / "native-detail.xcresult")],
+                                  stdout=log, stderr=subprocess.STDOUT).returncode
+    finally:
+        test_config.unlink()
+        subprocess.run(["xcrun", "simctl", "uninstall", args.device, BUNDLE], check=False, capture_output=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", type=pathlib.Path, required=True)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--device", required=True, help="dedicated, booted Simulator to reinstall")
+    parser.add_argument("--testbox", action="store_true", help="read Test HMC login JSON from stdin")
+    parser.add_argument("--news", action="store_true", help="check the HMNews topic journey")
+    parser.add_argument("--news-interactions", action="store_true", help="check direct article and scoped online search")
+    parser.add_argument("--threads", action="store_true", help="check the invented HMNews thread tabs")
+    parser.add_argument("--slide-selection", action="store_true", help="check invented gallery and list range selection")
+    parser.add_argument("--carried-threads", action="store_true", help="check unread counts and the cold carried copy")
+    parser.add_argument("--finance-records", action="store_true", help="check documents, Watch and a booking's category")
+    parser.add_argument("--new-document", action="store_true",
+                        help="with --finance-records --carried: add an invented document from the Simulator's On My iPhone folder")
+    parser.add_argument("--carried", action="store_true", help="with --finance-records: the carried copy, offline edit and replay")
+    parser.add_argument("--fallback", action="store_true", help="exercise the older server fallback")
+    parser.add_argument("--large", action="store_true", help="dark appearance and accessibility text size")
+    args = parser.parse_args()
+    args.output = args.output.resolve()
+    args.output.mkdir()
+    if args.testbox:
+        with credentials() as bridge:
+            return run(args, "https://testbox.example.com", bridge)
+    requests = []
+    fixture = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    if args.slide_selection:
+        configure, pages = slide_fixture, None
+    elif args.threads or args.carried_threads or args.news_interactions:
+        configure = lambda mock: thread_fixture(mock, requests, carried=args.carried_threads,
+                                                article_search=args.news_interactions)
+        pages = {"/demo/follow": "<h1>Fixture thread editor</h1>"}
+    elif args.finance_records:
+        configure = lambda mock: finance_records_fixture(mock, requests, carried=args.carried)
+        pages = None
+    elif args.news and not args.fallback:
+        parser.error("Use --testbox for populated news or --fallback for the local older declaration")
+    elif args.news:
+        configure = news_fixture
+        pages = {"/demo/topics/1": "<h1>Fixture mounted topic</h1>"}
+    else:
+        configure = lambda mock: finance_fixture(mock, requests)
+        pages = None
+    with fixture(ROOT, args.output, "three", configure=configure, pages=pages) as (origin, _):
+        with picked_file(args.device) if args.new_document else contextlib.nullcontext():
+            result = run(args, origin)
+    if args.finance_records:
+        (args.output / "finance-requests.json").write_text(json.dumps(requests, indent=2))
+        category = lambda ident, name, key: ["PATCH", "txn", ident, {"category": name}, key]
+        wanted = [category("living-1", "Fixture Food", args.carried)]
+        if args.carried:
+            wanted.append(category("living-2", "Fixture Food", True))
+        if args.new_document:
+            wanted = [["POST", "document", "hm-fixture.pdf", "application/pdf", requests[0][4] if requests else 0]]
+        else:
+            wanted.insert(1, ["DELETE", "watch", "1", {}, args.carried])
+        if result == 0 and requests != wanted:
+            raise SystemExit(f"Expected one write per change: {requests!r}")
+    elif args.carried_threads:
+        (args.output / "thread-requests.json").write_text(json.dumps(requests, indent=2))
+        if result == 0:
+            seen = [entry for entry in requests if entry[0] in {"seen", "offline seen"}]
+            if seen[:2] != [["seen", None], ["seen", "1"]] or any(entry[0] == "offline seen" for entry in seen):
+                raise SystemExit(f"Unexpected seen requests: {seen!r}")
+            if [entry for entry in requests if entry[0] == "read"] != [["read", "2-1", True, None]]:
+                raise SystemExit(f"Expected exactly one idempotent replay of the offline read: {requests!r}")
+            if any(requests.index(["list", choice]) > requests.index(["seen", choice]) for _, choice in seen):
+                raise SystemExit("A tab was marked seen before its list was read")
+    elif args.news_interactions:
+        (args.output / "news-requests.json").write_text(json.dumps(requests, indent=2))
+        if result == 0:
+            needed = [["publisher", "1-8", False], ["search", "1", "cafe"], ["search", None, "cafe"]]
+            if any(entry not in requests for entry in needed):
+                raise SystemExit(f"Missing publisher or scoped search requests: {requests!r}")
+            if requests.count(["list", "1"]) != 1:
+                raise SystemExit("The Harbour thread reloaded after going back")
+            if [entry for entry in requests if entry[0] == "read"] != [["read", "1-8", False, None]]:
+                raise SystemExit(f"Expected a read mark only for the opened publisher: {requests!r}")
+    elif args.threads:
+        (args.output / "thread-requests.json").write_text(json.dumps(requests, indent=2))
+        if result == 0 and requests != [None, "1", "2"]:
+            raise SystemExit("Expected one list read per tab and no reload on return")
+    elif not args.news and not args.slide_selection:
+        (args.output / "booking-requests.json").write_text(json.dumps(requests, indent=2))
+    return result
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

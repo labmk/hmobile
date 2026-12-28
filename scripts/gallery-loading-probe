@@ -1,0 +1,167 @@
+#!/usr/bin/env python3
+"""Native progressive gallery evidence using invented paged metadata and delayed images."""
+import argparse, hashlib, json, pathlib, plistlib, re, runpy, subprocess, threading, time
+from urllib.parse import urlsplit, parse_qs
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = 'EFCF49F6-4A74-422E-B934-E97F234238B9'
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--device', default=DEVICE)
+    parser.add_argument('--runner', type=pathlib.Path, required=True)
+    parser.add_argument('--output', type=pathlib.Path, required=True)
+    parser.add_argument("--optional-only", action="store_true")
+    args = parser.parse_args(); out = args.output.resolve(); out.mkdir()
+    lock = threading.Lock(); release = threading.Event(); slow = threading.Event(); histogram = threading.Event()
+    state, events, cases = {}, [], []
+    png = runpy.run_path(str(ROOT / 'scripts/pinch-fixture.py'))['png']
+    thumb, sharp = png(200, 200, 1), png(800, 800, 2)
+    def record(kind, **kwargs):
+        with lock: events.append(dict(kind=kind, at=time.monotonic(), **kwargs))
+    def configure(mock):
+        optional = args.optional_only
+        mock.DEMO_CONTRACT.update(app='demo' if optional else 'hmfoto', name='HMdemo' if optional else 'HMFoto')
+        e = mock.DEMO_VIEWS['entities'][0]
+        e.update(layouts=['list' if optional else 'gallery'], gallery={'tile':'square','columns':[2,1,3,4,5]})
+        e['list'] = {'path':'api/v1/photos','page':'cursor','search':True}
+        if optional: e['list']['histogram'] = True
+        e['detail'] = {'path':'api/v1/photos/{id}'}
+        e['fields'].append({'key':'file','type':'image','label':{'en':'Picture'}})
+        e['actions'] = []
+        def row(i):
+            return dict(id='p'+str(i),caption='Pattern '+str(i),image='api/v1/loading/'+str(state['generation'])+'/thumb/'+str(i)+'.png',taken='2026-01-01')
+        original = mock.H.do_GET
+        def get(handler):
+            nonlocal release, slow
+            path = urlsplit(handler.path).path; q = parse_qs(urlsplit(handler.path).query)
+            if path.startswith('/__gallery/'):
+                action = path.rsplit('/',1)[-1]
+                with lock:
+                    if action == 'reset':
+                        cases.append(dict(mode=state.get('mode'), events=list(events))) if state else None
+                        generation = state.get('generation', 0) + 1
+                        state.clear(); events.clear(); release.set(); slow.set()
+                        release, slow = threading.Event(), threading.Event()
+                        state['generation'] = generation
+                        e['gallery']['tile'] = 'whole' if q.get('mode') == ['archive'] else 'square'
+                        state.update(mode=q.get('mode',['normal'])[0], pageReads=0, thumbFinished=0, marked=[], failedThumbAttempts=0)
+                    elif action == 'mark':
+                        state['marked'] = [int(i) for i in q['ids'][0].split(',')]
+                        events.append(dict(kind='mark', ids=state['marked'], at=time.monotonic()))
+                    elif action == 'finish':
+                        state['finished'] = True
+                    elif action == 'release': release.set()
+                    elif action == 'release-slow': slow.set()
+                    elif action == 'release-histogram': histogram.set()
+                    snapshot = dict(state)
+                    snapshot['markedSharpFinished'] = bool(state.get('marked')) and any(x['kind']=='sharp-finish' and x['id'] in state['marked'] for x in events)
+                return handler.send(200,snapshot)
+            if path == '/demo/api/v1/photos':
+                query=q.get('q',[''])[0]; after=int(q.get('after',['0'])[0]); mode=state.get('mode')
+                if 'histogram' in q:
+                    if not query:
+                        with lock: state['histogramStarted'] = True
+                        histogram.wait(35)
+                        with lock: state['histogramFinished'] = True
+                    return handler.send(200, {'buckets':[{'key':'2026-01','count':3}]})
+                if optional:
+                    with lock: state['pageReads'] += 1
+                    record('metadata', after=after, query=query)
+                    if query:
+                        return handler.send(200, {'items':[dict(row(3),caption='Current result')],'next':None})
+                    if after == 1:
+                        return handler.send(200, {'items':[dict(row(2),caption='Next result')],'next':None})
+                    return handler.send(200, {'items':[dict(row(1),caption='First result')],'next':'1'})
+                with lock: state['pageReads'] += 1
+                record('metadata', after=after, query=query)
+                if query == 'slow':
+                    state['slowStarted']=True; slow.wait(15);state['slowFinished']=True
+                    return handler.send(200, {'items':[dict(row(1),id='obsolete')],'next':None})
+                if query == 'latest': return handler.send(200,{'items':[dict(row(2),id='latest')],'next':None})
+                if mode == 'failure' and after == 50:
+                    if not state.get('failedPage'):
+                        state['failedPage']=True;return handler.send(503,{'error':'invented page outage'})
+                    state['cycleReturned']=True
+                    return handler.send(200,{'items':[row(i) for i in range(51,101)],'next':'50'})
+                time.sleep(.02)  # exercise multiple render/paging turns, not one batched update
+                total = 20000 if mode == 'archive' else 300
+                stop=min(after+50,total)
+                if stop==total:state['metadataComplete']=True
+                return handler.send(200,{'items':[row(i) for i in range(after+1,stop+1)],'next':str(stop) if stop<total else None})
+            if path.startswith('/demo/api/v1/photos/p'):
+                i=int(path.rsplit('/p',1)[-1]);record('detail',id=i)
+                return handler.send(200,dict(row(i),file='api/v1/loading/'+str(state['generation'])+'/sharp/'+str(i)+'.png'))
+            if path.startswith('/demo/api/v1/loading/'):
+                generation, kind, filename = path.removeprefix('/demo/api/v1/loading/').split('/')
+                generation, i = int(generation), int(filename.split('.')[0])
+                with lock:
+                    if generation != state['generation']: return handler.send(410, {'error':'prior fixture case'})
+                    gate = release
+                    events.append(dict(kind=kind+'-start', id=i, at=time.monotonic()))
+                # An earlier case's requests must never wait on this case's release or update its counters.
+                gate.wait(60)
+                time.sleep(.12 if kind == 'thumb' else .7)
+                with lock:
+                    if generation != state['generation']: return handler.send(410, {'error':'prior fixture case'})
+                    if kind == 'thumb' and state.get('mode') == 'query' and i == 2 and state['failedThumbAttempts'] == 0:
+                        state['failedThumbAttempts'] += 1
+                        return handler.send(503, {'error':'invented thumbnail outage'})
+                try:
+                    result=handler.send(200,thumb if kind=='thumb' else sharp,'image/png')
+                    with lock:
+                        if generation == state['generation']:
+                            events.append(dict(kind=kind+'-finish', id=i, at=time.monotonic()))
+                            if kind=='thumb': state['thumbFinished'] += 1
+                    return result
+                except (BrokenPipeError, ConnectionResetError):
+                    with lock:
+                        if generation == state['generation']: events.append(dict(kind=kind+'-cancel', id=i, at=time.monotonic()))
+                    return
+            return original(handler)
+        mock.H.do_GET=get
+    start=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))['start']
+    helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'))
+    with start(ROOT,out,'three',configure=configure) as (origin,_):
+        products=args.runner.resolve()/'Build/Products'; config=plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes())
+        config=helpers['expand_testroot'](config,products);target=list(helpers['xctestrun_targets'](config))[0]
+        target.setdefault('TestingEnvironmentVariables',{})['HM_GALLERY_PORT']=origin.rsplit(':',1)[1]
+        target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app'); path=out/'gallery.xctestrun';path.write_bytes(plistlib.dumps(config))
+        names = ("testLargeStreamWindowAndControls", "testMetadataAheadAndDistantViewportQuality",
+                 "testObsoleteQueryAndImageFailureRetry", "testRepeatedCursorAndPartialPageRetry", "testColdSnapshotKeepsAPageBoundary")
+        if args.optional_only:
+            names = ("testListPublishesBeforeOptionalResources",)
+        exit_code = 0
+        with (out/'test.log').open('w') as log:
+            for name in names:
+                # ListSnapshots persists prefetched pages on disk across launches as well as images.
+                # Give each case its own application container, just like a fresh install.
+                for command in [['uninstall',args.device,'com.arzumani.hmobile'],
+                                ['install',args.device,target['UITargetAppPath']],
+                                ['privacy',args.device,'revoke','photos','com.arzumani.hmobile']]:
+                    subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=command[0]!='uninstall')
+                result = subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination',
+                    'platform=iOS Simulator,id='+args.device,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never',
+                    '-only-testing:HMobilePinchUITests/GalleryLoadingChecks/'+name,
+                    '-resultBundlePath',str(out/(name+'.xcresult'))],stdout=log,stderr=subprocess.STDOUT)
+                exit_code = exit_code or result.returncode
+                release.set(); slow.set(); histogram.set()
+        release.set();slow.set(); cases.append(dict(mode=state.get('mode'),events=list(events)))
+        tests=dict(re.findall(r"Test Case '-\[HMobilePinchUITests.GalleryLoadingChecks (\w+)\]' (passed|failed)",(out/'test.log').read_text()))
+        report=dict(revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT).strip()),appSHA256=hashlib.sha256((products/'Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib').read_bytes()).hexdigest(),cases=tests,exitCode=exit_code,events=cases)
+        normal = next((c['events'] for c in cases if c['mode']=='normal'), [])
+        pages = [e for e in normal if e['kind']=='metadata']
+        finishes = [e for e in normal if e['kind']=='thumb-finish']
+        marks = [e['ids'] for e in normal if e['kind']=='mark']
+        sharp_ids = [e['id'] for e in normal if e['kind']=='sharp-start']
+        report['independent'] = dict(
+            metadataWindowBeforeImages=(len(pages)>=3 and [e['after'] for e in pages[:3]]==[0,50,100]
+                and bool(finishes) and pages[2]['at'] < finishes[0]['at']),
+            largeArchiveBounded=(len([e for c in cases if c['mode']=='archive' for e in c['events'] if e['kind']=='metadata']) in range(4,10)),
+            distantViewports=(len(marks)==2 and max(marks[0],default=0)>=50 and max(marks[1],default=0)>=110),
+            noArchiveSharpSweep=(bool(sharp_ids) and bool(marks) and max(sharp_ids)<=max(marks[-1]) and max(sharp_ids)<300),
+            uniqueSharpTransports=(len(sharp_ids)==len(set(sharp_ids))),
+            passedTilesCancelled=any(e['kind']=='sharp-cancel' for e in normal))
+        report['passed']=not report['dirty'] and exit_code==0 and len(tests)==5 and all(v=='passed' for v in tests.values()) and all(report['independent'].values())
+        if args.optional_only:
+            report['passed'] = not report['dirty'] and exit_code == 0 and list(tests.values()) == ['passed']
+        (out/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({k:v for k,v in report.items() if k!='events'}));return 0 if report['passed'] else 1
+if __name__=='__main__':raise SystemExit(main())

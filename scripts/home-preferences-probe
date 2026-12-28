@@ -1,0 +1,62 @@
+#!/usr/bin/env python3
+"""Invented launcher drag/default checks with independent server-owned preference readback."""
+import argparse, copy, hashlib, json, pathlib, plistlib, re, runpy, subprocess, threading
+from urllib.parse import urlsplit, parse_qs
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+DEVICE='EFCF49F6-4A74-422E-B934-E97F234238B9'
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--large',action='store_true');args=p.parse_args()
+    out=args.output.resolve();out.mkdir();state={};scenarios=[];lock=threading.RLock()
+    def configure(mock):
+        original_get,original_put=mock.H.do_GET,mock.H.do_PUT
+        def get(h):
+            path=urlsplit(h.path).path;q=parse_qs(urlsplit(h.path).query)
+            if path.startswith('/__home/'):
+                with lock:
+                    if path.endswith('/reset'):
+                        if state:scenarios.append(copy.deepcopy(state))
+                        state.clear();state.update(mode=q['mode'][0],order=['demo','link:9','opaque:kept','alpha','beta'],default=None,writes=[],reads=0)
+                    return h.send(200,dict(order=state['order'],default=state['default'],writes=len(state['writes'])))
+            if path=='/_hmc/api/apps':
+                if not h.identity():return h.send(401,{'error':'unauthenticated'})
+                with lock:
+                    state['reads']+=1
+                    ids=[key for key in state['order'] if key in ['demo','alpha','beta']]
+                    apps=[dict(app=key,name={'demo':'HMdemo','alpha':'HMAlpha','beta':'HMBeta'}[key],version='0.00.1',base_path='/'+key,icon=None,health='healthz',default=key==state['default']) for key in ids]
+                    body=dict(contract=None if state['mode']=='older' else '2.0',apps=apps,links=[dict(id='9',name='Fixture site',url='https://example.invalid',icon=None)],me=dict(handle='alice',display='Invented person',is_admin=False))
+                    if state['mode']!='older':body['home']=dict(order=state['order'],default=state['default'])
+                    return h.send(200,body)
+            return original_get(h)
+        def put(h):
+            if urlsplit(h.path).path!='/_hmc/api/home':return original_put(h)
+            if not h.identity():return h.send(401,{'error':'unauthenticated'})
+            body=h.body()
+            with lock:
+                state['writes'].append(copy.deepcopy(body))
+                if state['mode']=='refused':return h.send(400,{'error':'Invented preference refusal'})
+                if 'order' in body:
+                    if set(body['order'])!=set(state['order']):return h.send(400,{'error':'Lost a tile key'})
+                    if body['order'][2]!='opaque:kept':return h.send(400,{'error':'Moved an opaque key'})
+                    state['order']=body['order']
+                if 'default' in body:state['default']=body['default']
+                return h.send(200,dict(order=state['order'],default=state['default']))
+        mock.H.do_GET,mock.H.do_PUT=get,put
+    start=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))['start'];helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'))
+    with start(ROOT,out,'three',configure=configure) as (origin,_):
+        products=args.runner.resolve()/'Build/Products';config=plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes());config=helpers['expand_testroot'](config,products)
+        target=list(helpers['xctestrun_targets'](config))[0];target.setdefault('TestingEnvironmentVariables',{}).update(HM_HOME_PORT=origin.rsplit(':',1)[1],HM_HOME_LARGE='1' if args.large else '0')
+        target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app');path=out/'home.xctestrun';path.write_bytes(plistlib.dumps(config))
+        saved=subprocess.check_output(['xcrun','simctl','ui',DEVICE,'appearance'],text=True).strip().lower();subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance','dark' if args.large else 'light'],check=True)
+        try:
+            for cmd in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:subprocess.run(['xcrun','simctl']+cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=cmd[0]!='uninstall')
+            with (out/'test.log').open('w') as log:r=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/HomePreferenceChecks','-resultBundlePath',str(out/'home.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+        finally:subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',saved],check=True)
+        scenarios.append(copy.deepcopy(state))
+        cases=dict(re.findall(r"Test Case '-\[HMobilePinchUITests.HomePreferenceChecks (\w+)\]' (passed|failed)",(out/'test.log').read_text()))
+        normal=[s for s in scenarios if s['mode']=='normal'];refused=[s for s in scenarios if s['mode']=='refused'];older=[s for s in scenarios if s['mode']=='older']
+        oracle=len(normal)==len(refused)==len(older)==1 and normal[0]['writes']==[{'order':['beta','demo','opaque:kept','link:9','alpha']},{'order':['link:9','beta','opaque:kept','demo','alpha']},{'default':'demo'},{'default':None}] and normal[0]['order']==['link:9','beta','opaque:kept','demo','alpha'] and normal[0]['default'] is None and refused[0]['writes']==[{'default':'demo'}] and refused[0]['default'] is None and not older[0]['writes']
+        report=dict(revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT).strip()),cases=cases,scenarios=scenarios,requests=oracle,exitCode=r.returncode,appSHA256=hashlib.sha256((products/'Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib').read_bytes()).hexdigest())
+        report['passed']=not report['dirty'] and r.returncode==0 and len(cases)==2 and all(v=='passed' for v in cases.values()) and oracle
+        (out/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({'passed':report['passed'],'cases':cases,'requests':oracle}));return 0 if report['passed'] else 1
+if __name__=='__main__':raise SystemExit(main())

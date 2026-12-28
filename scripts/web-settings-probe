@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""The settings pages in the simulator, against HMC's own menu fixture (invented data, this Mac only).
+
+  scripts/web-settings-probe --hmc <HMC checkout> --python <python with HMC's packages>
+                             --runner <derivedData> --device <udid> --output <new dir>
+"""
+import argparse, os, pathlib, plistlib, subprocess, sys, tempfile, time
+
+parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+for name in ("hmc", "python", "runner", "device", "output"):
+    parser.add_argument("--" + name, required=True)
+parser.add_argument("--only")
+parser.add_argument("--appearance", choices=["light", "dark"], default="light")
+args = parser.parse_args()
+out = pathlib.Path(args.output).resolve(); out.mkdir()
+state = pathlib.Path(tempfile.mkdtemp(prefix="hm-web-settings-"))
+fixture = subprocess.Popen([args.python, "tests/browser/menu_fixture.py", str(state)], cwd=args.hmc,
+                           stdout=(out / "fixture.log").open("w"), stderr=subprocess.STDOUT,
+                           env={**os.environ, "HMC_FIXTURE_MENU": "1"})
+code = 1
+try:
+    for _ in range(120):
+        if (state / "origin").exists(): break
+        if fixture.poll() is not None: sys.exit("HMC's fixture did not start: see " + str(out / "fixture.log"))
+        time.sleep(.25)
+    products = pathlib.Path(args.runner) / "Build/Products"
+    source = max(products.glob("HMobilePinch*.xctestrun"), key=lambda p: p.stat().st_mtime)
+    plan = plistlib.loads(source.read_bytes())
+    extra = {"HM_WEB_ORIGIN": (state / "origin").read_text(), "HM_WEB_SIGNIN": "synthetic:synthetic amber river stone"}
+    for key, target in plan.items():
+        if key.startswith("__"): continue
+        for test in (target.get("TestTargets") or [target]) if key == "TestConfigurations" else [target]:
+            if isinstance(test, dict): test.setdefault("EnvironmentVariables", {}).update(extra)
+    if "TestConfigurations" in plan:
+        for configuration in plan["TestConfigurations"]:
+            for test in configuration["TestTargets"]: test.setdefault("EnvironmentVariables", {}).update(extra)
+    run = products / "web-settings.xctestrun"; run.write_bytes(plistlib.dumps(plan))
+    subprocess.run(["xcrun", "simctl", "ui", args.device, "appearance", args.appearance], check=True)
+    only = "HMobilePinchUITests/WebSettingsChecks" + ("/" + args.only if args.only else "")
+    with (out / "xcodebuild.log").open("w") as log:
+        code = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run), "-destination", "id=" + args.device,
+                               "-only-testing:" + only, "-resultBundlePath", str(out / "result.xcresult")],
+                              stdout=log, stderr=subprocess.STDOUT).returncode
+    subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(out / "result.xcresult"),
+                    "--output-path", str(out / "shots")], stdout=subprocess.DEVNULL)
+finally:
+    (state / "done").touch()
+    try: fixture.wait(10)
+    except subprocess.TimeoutExpired: fixture.terminate()
+print("passed" if code == 0 else "failed, see " + str(out / "xcodebuild.log"))
+sys.exit(code)

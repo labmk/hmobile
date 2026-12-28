@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The share extension; App.entitlements holds the same two groups for the app, and push (docs/architecture.md): one App Group for the queue,
+     one Keychain group for the refresh token. The Keychain group is the app's own default one, so
+     the item a signed-in phone already holds is found where it is. A free Personal Team was
+     granted the App Group (spike, 2026-10-14). -->
+<plist version="1.0">
+<dict>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(HM_BUNDLE_ID)</string>
+	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(HM_BUNDLE_ID)</string>
+	</array>
+</dict>
+</plist>

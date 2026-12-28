@@ -1,0 +1,197 @@
+#!/usr/bin/env python3
+"""HMFin's Accounts and Investments with invented accounts on a disposable iPhone 17 Simulator: range,
+chips, charts and their box, the bookings behind a bar and a group, folds, trades and prices."""
+import argparse, copy, datetime as dt, json, time, pathlib, plistlib, re, runpy, subprocess
+from urllib.parse import parse_qs, urlsplit
+root = pathlib.Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--products', type=pathlib.Path, required=True, help='Build/Products from HMobilePinch build-for-testing')
+parser.add_argument('--output', type=pathlib.Path, required=True)
+parser.add_argument('--appearance', choices=['light', 'dark'], default='light')
+parser.add_argument('--only', help='one test method')
+args = parser.parse_args()
+out = args.output.resolve(); out.mkdir()
+products = args.products.resolve()
+fixture = runpy.run_path(str(root/'scripts/pinch-fixture.py')); helpers = runpy.run_path(str(root/'scripts/pinch-probe'))
+CHECKS = {'testAccounts', 'testAmountsAtTheLargestText', 'testInvestmentsInGerman', 'testOlderServerKeepsTheLists', 'testSearchAfterTheSignInEnded'}
+writes, asked, faults, pages, forms = [], [], [], [], []
+# The shape of hmkit ui/bars.py, drawn by a script a moment late as HMTree's: the search is in the page's own header, which the app hides.
+SEARCH = '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><template><header class="top"><div class="toprow">
+<div class="name"><h1>HMFin</h1></div><form class="find" method="get" action="/demo/search" role="search" data-open><input type="search" name="q" aria-label="Search payments and documents"></form></div></header></template>
+<main><p id="found">Nothing asked</p></main><script>setTimeout(() => { document.body.prepend(document.querySelector('template').content);
+document.querySelector('[type=search]').addEventListener('input', e => { found.textContent = 'Found for ' + e.target.value; }); }, 300);</script>'''
+TODAY = dt.date.today()
+
+def word(en, de=None): return {'en': en, 'de': de or en}
+def field(key, type_, role=None, **more): return {'key': key, 'type': type_, 'label': word(key.capitalize()), **({'role': role} if role else {}), **more}
+def entity(kind, title, path, fields, filters=(), actions=()):
+    return {'kind': kind, 'title': title, 'icon': 'document', 'list': {'path': path, 'page': 'cursor', 'filters': [{'key': k} for k in filters]},
+            'detail': {'path': path + '/{id}'}, 'fields': fields, 'layouts': ['list'], 'actions': list(actions)}
+# The shape of hmfin/views.py.
+VIEWS = {'schema': 'hm-views/1', 'entities': [
+    entity('month', word('Months', 'Monate'), 'api/hm/months', [field('title', 'text', 'title'), field('in', 'number'), field('out', 'number')]),
+    entity('txn', word('Bookings', 'Buchungen'), 'api/hm/bookings', [field('title', 'text', 'title'), field('purpose', 'text', 'subtitle'), field('date', 'date', 'date'),
+           field('amount', 'number'), field('currency', 'text')], ['month', 'way', 'group']),
+    entity('document', word('Documents', 'Dokumente'), 'api/hm/documents', [field('title', 'text', 'title'), field('type', 'enum', 'subtitle', choices=['statement', 'invoice']),
+           field('date', 'date', 'date'), field('state', 'enum', choices=['accepted', 'discarded', 'proposed'])], ['state', 'type']),
+    entity('watch', word('Watch', 'Beobachtet'), 'api/hm/watch', [field('title', 'text', 'title'), field('published', 'datetime', 'date'), field('summary', 'text')])]}
+MONTHS = [{'id': '2026-12', 'title': 'December 2026', 'in': 4200.0, 'out': 3100.5}]
+DOCS = [{'id': str(n), 'title': f'Invented paper {n}', 'type': 'statement', 'date': '2026-11-30', 'state': 'discarded' if n == 2 else 'accepted'} for n in range(1, 11)]
+WATCH = [{'id': '5', 'title': 'Invented rule about savings', 'published': '2026-12-01T09:00:00Z', 'summary': 'Nothing changes.'}]
+CHIPS = {'api/trends/accounts': [(1, 'Bank ..12', 'bank', True, True), (2, 'Spar ..34', 'bank', True, True), (3, 'Card ..56', 'bank', True, False), (4, 'Empty ..78', 'bank', False, True)],
+         'api/invest/accounts': [(7, 'Depot ..90', 'depot', None, True), (8, 'Plan ..11', 'depot', None, True)]}
+state = {}
+
+def world(user):
+    return state.setdefault(user, {'chips': {p: [{'id': i, 'short': s, 'name': 'Invented ' + s, 'role': 'spending', 'currency': 'EUR', 'kind': k, 'shown': on, **({} if b is None else {'bookings': b})}
+                                                 for i, s, k, b, on in rows] for p, rows in CHIPS.items()},
+        'trades': [{'id': 1, 'kind': 'buy', 'name': 'Invented World', 'isin': 'US0378331005', 'on_date': '2026-03-02', 'quantity_micro': 12500000, 'amount_cents': 125000, 'document_id': 3},
+                   {'id': 2, 'kind': 'dividend', 'name': 'Invented World', 'isin': 'US0378331005', 'on_date': '2026-06-02', 'quantity_micro': 0, 'amount_cents': 1234, 'document_id': None}],
+        'fetch': 0, 'price': 1052500})
+def add(m, n): k = m.year * 12 + m.month - 1 + n; return dt.date(k // 12, k % 12 + 1, 1)
+def span(lo, hi):
+    m = lo.replace(day=1)
+    while m <= hi: yield m; m = add(m, 1)
+def flow(m, a): k = m.year * 12 + m.month; return 100000 * a + (k * 37 % 11) * 9000, -(70000 * a + (k * 53 % 13) * 8000)
+
+def series(name, lo, hi, only):
+    lines = []
+    if name in ('balance', 'value'):
+        for a in only:
+            points, level = [[lo.isoformat(), 150000 * a]], 150000 * a
+            for m in span(lo, hi):
+                for day, share in ((9, 1), (24, -1)):
+                    at = m.replace(day=day); level += share * (40000 + (m.month * 7 + a * 5) % 9 * 12000) + (4000 if name == 'value' else 0)
+                    if lo < at <= hi: points.append([at.isoformat(), level])
+            gap = add(hi.replace(day=1), -5)
+            lines.append({'key': f'Invented {a}', 'name': 'from the server', 'account': a, 'currency': 'EUR', 'points': points,
+                          'gaps': [[gap.isoformat(), add(gap, 1).isoformat()]] if a in (1, 7) and gap > lo else []})
+        lines.append({'key': 'Dollars', 'account': 99, 'currency': 'USD', 'points': [[lo.isoformat(), 987654321]], 'gaps': []})
+    elif only:
+        months = list(span(lo, hi))
+        if name == 'cashflow':
+            for i, key in enumerate(('in', 'out')): lines.append({'key': key, 'currency': 'EUR', 'points': [[f'{m:%Y-%m}', sum(flow(m, a)[i] for a in only)] for m in months]})
+        else:
+            for key, title, cents in (('home', 'Invented home', 90000), ('food', 'Invented food', 41000), ('other', 'Invented rest', 7000)):
+                lines.append({'key': key, 'name': title, 'currency': 'EUR', 'points': [[f'{m:%Y-%m}', -cents] for m in months]})
+    return {'series': name, 'grain': 'day', 'from': lo.isoformat(), 'to': hi.isoformat(), 'lines': lines}
+
+def portfolio(w, only):
+    price = w['price']; value = 125000 * price // 1000000
+    holding = {'account_id': 7, 'account': 'Invented Depot', 'security': 1, 'isin': 'US0378331005', 'name': 'Invented World', 'currency': 'EUR', 'quantity_micro': 12500000, 'quantity': '12.5',
+               'cost_cents': 125000, 'price_e4': price, 'price_on': '2026-12-23', 'price_source': 'exchange', 'value_cents': value, 'unrealised_cents': value - 125000}
+    bare = {**holding, 'account_id': 8, 'account': 'Invented Plan', 'security': 2, 'isin': None, 'name': 'Invented Works', 'quantity_micro': 3000000, 'price_e4': None, 'price_on': None, 'price_source': None, 'value_cents': None, 'unrealised_cents': None}
+    sold = {**holding, 'security': 3, 'name': 'Invented Sold', 'quantity_micro': 0}
+    held = [h for h in (holding, bare, sold) if h['account_id'] in only]
+    return {'holdings': held, 'years': [{'year': '2026', 'currency': 'EUR', 'realised': -5000, 'dividends': 1234, 'interest': 100, 'fees': 0, 'tax': 325}],
+            'value_cents': value if 7 in only else 0, 'cost_cents': 125000 if 7 in only else 0, 'unpriced': ['Invented Works'] if 8 in only else [],
+            'awards': [{'name': 'Invented Works', 'account_id': 8, 'account': 'Invented Plan', 'quantity_micro': 20000000, 'vests_on': '2027-03-01', 'value_cents': 240000}] if 8 in only else [],
+            'statements': [{'document_id': 3, 'account_id': 7, 'account': 'Invented Depot', 'security': 1, 'name': 'Invented World', 'from': '2026-07-01', 'to': '2026-09-30', 'opening_micro': 12500000,
+                            'in_micro': 0, 'out_micro': 0, 'closing_micro': 13500000, 'ok': False}] if 7 in only else []}
+
+def configure(mock):
+    mock.DEMO_VIEWS.clear(); mock.DEMO_VIEWS.update(copy.deepcopy(VIEWS)); mock.DEMO_PATHS.clear()
+    mock.DEMO_CONTRACT.update(app='hmfin', name='HMFin', entities=['month', 'txn', 'document', 'watch']); mock.DEMO_CONTRACT.pop('sync', None)
+    for user in ['german', 'older']:
+        mock.HMC_PEOPLE[user] = dict(mock.HMC_PEOPLE['alice'], handle=user, display='Invented ' + user); mock.USERS[user] = user + '-pass'
+    apps = mock.hmc_apps
+    mock.hmc_apps = lambda sub: [{**row, 'product': 'hmfin'} for row in apps(sub)]
+    originals = {m: getattr(mock.H, 'do_' + m, None) for m in ['GET', 'POST', 'PUT', 'DELETE']}
+
+    def handle(handler, method):
+        url = urlsplit(handler.path); q = {k: v[0] for k, v in parse_qs(url.query, keep_blank_values=True).items()}
+        path = url.path.removeprefix('/demo/')
+        if method == 'GET' and url.path == '/demo/search':
+            # Without a sign-in HMC sends a page to its form: once here, then the renewed cookie is good.
+            pages.append(url.query or '')
+            if len(pages) == 1: return handler.send(303, b'', 'text/html', [('Location', '/_hmc/login?next=/demo/search%3Ffrom%3Dapp')])
+            return handler.send(200, SEARCH, 'text/html')
+        if url.path == '/_hmc/login': forms.append(url.query); return handler.send(200, '<!doctype html><h1>Sign in</h1>', 'text/html')
+        if path == url.path or not path.startswith('api/') or path.startswith('api/v1/') or path == 'api/hm/views': return originals[method](handler)
+        who = handler.identity()
+        if not who: return handler.send(401, {'error': 'unauthenticated'})
+        user = who['sub']; w = world(user); parts = path.split('/')
+        only = [int(x) for x in q['accounts'].split(',') if x] if 'accounts' in q else None
+        if method == 'GET': asked.append({'user': user, 'path': path, 'query': q})
+        else: body = json.loads(handler.raw_body() or b'{}'); writes.append({'user': user, 'method': method, 'path': path, 'body': body})
+        rows = {'api/hm/months': MONTHS, 'api/hm/documents': DOCS, 'api/hm/watch': WATCH}
+        if method == 'GET' and path in rows: return handler.send(200, {'items': rows[path], 'next': None})
+        if method == 'GET' and '/'.join(parts[:-1]) in rows:
+            item = next((i for i in rows['/'.join(parts[:-1])] if i['id'] == parts[-1]), None)
+            return handler.send(200, item) if item else handler.send(404, {'error': 'gone'})
+        if user == 'older': return handler.send(404, {'error': 'Not Found'})
+        if path in CHIPS: return handler.send(200, {'accounts': w['chips'][path], 'since': 2015})
+        if method == 'PUT' and '/'.join(parts[:-1]) in CHIPS:
+            chip = next(c for c in w['chips']['/'.join(parts[:-1])] if c['id'] == int(parts[-1])); chip['shown'] = body['shown']; return handler.send(200, chip)
+        if parts[:2] == ['api', 'series'] and only is not None: return handler.send(200, series(parts[2], dt.date.fromisoformat(q['from']), dt.date.fromisoformat(q['to']), only))
+        if path == 'api/attention': return handler.send(200, {'items': [{'id': 'reminder:1', 'text': 'Invented reminder: check the plan', 'url': None},
+            {'id': 'short:1', 'text': 'Invented World: a buy is missing', 'url': 'portfolio#statements'}]})
+        if path == 'api/trends/completeness':
+            months = {f'{m:%Y-%m}': 'gap' if n in (1, 6) else 'ok' for n, m in enumerate(span(dt.date(TODAY.year - 2, 6, 1), TODAY))}
+            return handler.send(200, {'missing': 2, 'accounts': [{'id': 1, 'short': 'Bank ..12', 'label': 'Invented', 'role': 'spending', 'years': [TODAY.year - 2, TODAY.year - 1, TODAY.year], 'months': months}]})
+        if path == 'api/accounts': return handler.send(200, {'accounts': [{'id': 1, 'short': 'Bank ..12', 'name': 'Invented bank', 'kind': 'bank'}, {'id': 7, 'short': 'Depot ..90', 'name': 'Invented Depot', 'kind': 'depot'}, {'id': 8, 'short': 'Plan ..11', 'name': 'Invented Plan', 'kind': 'depot'}]})
+        if path == 'api/portfolio/securities': return handler.send(200, {'securities': [{'id': 1, 'isin': 'US0378331005', 'name': 'Invented World', 'currency': 'EUR'}, {'id': 2, 'isin': None, 'name': 'Invented Works', 'currency': 'EUR'}]})
+        if path == 'api/hm/bookings' and only is not None:
+            sign = 1 if q['way'] == 'in' else -1; start = int(q.get('after', 0))
+            items = [{'id': str(n), 'title': f'Invented booking {n}', 'purpose': 'Invented purpose', 'date': q['to'] + '-05', 'amount': sign * (10 + n), 'currency': 'EUR'} for n in range(start + 1, start + 21)]
+            return handler.send(200, {'items': items, 'next': '20' if not start else None})
+        if method == 'GET' and parts[:3] == ['api', 'hm', 'bookings']: return handler.send(200, {'id': parts[3], 'title': 'Invented booking ' + parts[3], 'amount': 11, 'currency': 'EUR', 'date': '2026-12-05'})
+        if path == 'api/portfolio' and only is not None: return handler.send(200, portfolio(w, only))
+        if path == 'api/portfolio/trades' and method == 'GET' and only is not None: return handler.send(200, {'trades': w['trades']})
+        if path == 'api/portfolio/trades' and method == 'POST':
+            w['trades'].insert(0, {'id': 9, 'name': body.get('name', ''), 'kind': body['kind'], 'on_date': body['on_date'], 'quantity_micro': int(float(body['quantity']) * 1e6), 'amount_cents': body['amount_cents'], 'document_id': None})
+            return handler.send(201, {'id': 9})
+        if method == 'DELETE' and parts[:3] == ['api', 'portfolio', 'trades']: w['trades'] = [t for t in w['trades'] if t['id'] != int(parts[3])]; return handler.send(204)
+        if path == 'api/portfolio/prices' and method == 'POST': w['price'] = round(float(body['price']) * 10000); return handler.send(201, {})
+        if path == 'api/portfolio/prices/fetch':
+            w['fetch'] = 1 if method == 'POST' else w['fetch'] + 1
+            running = method == 'POST' or w['fetch'] == 2
+            return handler.send(202 if method == 'POST' else 200, {'running': running, 'last': None if running or w['fetch'] < 2 else {'at': time.time(), 'held': 2, 'priced': [{'on_date': '2026-12-23'}], 'venues': [{'venue': 'Invented exchange', 'error': 'timeout'}]}})
+        faults.append(method + ' ' + handler.path); return handler.send(404, {'error': 'Unknown fixture route'})
+    for m in originals: setattr(mock.H, 'do_' + m, lambda handler, m=m: handle(handler, m))
+
+def sim(*a): return subprocess.check_output(['xcrun', 'simctl', *a], text=True).strip()
+def git(*a): return subprocess.check_output(['git', *a], cwd=root, text=True).strip()
+revision = git('rev-parse', 'HEAD')
+device = sim('create', 'HMC invented finance', 'com.apple.CoreSimulator.SimDeviceType.iPhone-17', 'com.apple.CoreSimulator.SimRuntime.iOS-27-0')
+try:
+    sim('boot', device); sim('bootstatus', device, '-b'); sim('ui', device, 'appearance', args.appearance)
+    app = products/'Debug-iphonesimulator/HMobile.app'; sim('install', device, str(app))
+    with fixture['start'](root, out, 'three', configure=configure) as (origin, _):
+        config = helpers['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()), products)
+        target = next(iter(helpers['xctestrun_targets'](config)))
+        target.setdefault('TestingEnvironmentVariables', {})['HM_FINANCE_PORT'] = origin.rsplit(':', 1)[1]; target['UITargetAppPath'] = str(app)
+        path = out/'finance.xctestrun'; path.write_bytes(plistlib.dumps(config))
+        with (out/'test.log').open('w') as log:
+            code = subprocess.run(['xcodebuild', 'test-without-building', '-xctestrun', str(path), '-destination', f'platform=iOS Simulator,id={device}',
+                '-parallel-testing-enabled', 'NO', '-collect-test-diagnostics', 'never', '-only-testing:HMobilePinchUITests/FinanceChecks' + ('/' + args.only if args.only else ''),
+                '-resultBundlePath', str(out/'finance.xcresult')], stdout=log, stderr=subprocess.STDOUT).returncode
+finally:
+    sim('shutdown', device); sim('delete', device)
+subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', str(out/'finance.xcresult'), '--output-path', str(out/'pictures')], stdout=subprocess.DEVNULL)
+for test in json.loads((out/'pictures/manifest.json').read_text()):  # Keep the named screenshots, not XCTest's own logs.
+    for a in test['attachments']:
+        name = re.match(r'([a-z-]+)_\d', a['suggestedHumanReadableName']); file = out/'pictures'/a['exportedFileName']
+        if name and file.exists(): file.rename(out/(name[1] + '.png'))
+cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.FinanceChecks (\w+)\]' (passed|failed)", (out/'test.log').read_text()))
+def did(user): return [(w['method'], w['path'], {k: v for k, v in w['body'].items() if k != 'on_date'}) for w in writes if w['user'] == user]
+trade = {'kind': 'buy', 'isin': 'US0378331005', 'account_id': 7, 'name': 'Invented World', 'quantity': '2.5', 'amount_cents': 123456, 'fee_cents': 150}
+exact = (did('alice') == [('PUT', 'api/trends/accounts/2', {'shown': False}), ('PUT', 'api/trends/accounts/1', {'shown': False}), ('PUT', 'api/trends/accounts/1', {'shown': True})]
+         and did('german') == [('POST', 'api/portfolio/prices/fetch', {}), ('POST', 'api/portfolio/trades', trade), ('DELETE', 'api/portfolio/trades/9', {}),
+                               ('POST', 'api/portfolio/prices', {'security': 1, 'price': '120.5'})] and not did('older'))
+def was(user, path, **q): return any(a['user'] == user and a['path'] == path and all(a['query'].get(k) == v for k, v in q.items()) for a in asked)
+lo, hi, month = f'{add(TODAY, -11):%Y-%m}', f'{TODAY:%Y-%m}', TODAY.replace(day=1)
+requests = {'defaultRange': was('alice', 'api/series/balance', **{'from': lo + '-01', 'to': TODAY.isoformat(), 'accounts': '1,2'}),
+            'oneChip': was('alice', 'api/series/group', accounts='1'), 'noChip': was('alice', 'api/series/cashflow', accounts=''),
+            'monthEver': was('alice', 'api/series/cashflow', **{'from': '2015-01-01', 'accounts': '1,2'}),
+            'groupBookings': was('alice', 'api/hm/bookings', **{'from': lo, 'to': hi, 'way': 'out', 'group': 'home', 'accounts': '1,2'}),
+            'barBookings': any(a['user'] == 'alice' and a['path'] == 'api/hm/bookings' and a['query'].get('way') == 'in' and a['query']['from'] == a['query']['to'] and 'group' not in a['query'] for a in asked),
+            'signInRenewed': len(pages) >= 2 and pages[1] == 'from=app' and not forms,
+            'secondPage': was('alice', 'api/hm/bookings', after='20'), 'value': was('german', 'api/series/value', accounts='7,8')}
+report = {'revision': revision, 'dirty': bool(git('status', '--porcelain')), 'cases': cases, 'exactWrites': exact, 'requests': requests, 'faults': faults, 'writes': writes,
+          'appearance': args.appearance, 'testExitCode': code}
+report['passed'] = (not report['dirty'] and revision == git('rev-parse', 'HEAD') and code == 0 and set(cases) == CHECKS and all(v == 'passed' for v in cases.values())
+                    and exact and all(requests.values()) and not faults)
+(out/'report.json').write_text(json.dumps(report, indent=2) + '\n')
+print(json.dumps({k: report[k] for k in ['revision', 'dirty', 'cases', 'exactWrites', 'requests', 'faults', 'passed']}))
+raise SystemExit(0 if report['passed'] else 1)

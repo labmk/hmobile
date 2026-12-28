@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Native Live Photo provider/export and real background-ingest checks; invented media only."""
+import argparse
+import base64
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+CHECKS = {'testLiveProviderPreservesPairAndBackgroundHandoff', 'testBrokenLiveProviderDoesNotFallBackToStill',
+          'testPartialHandoffIsNotComplete', 'testOrdinaryFilesAndActualActivationRule'}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--directed', action='store_true')
+    parser.add_argument('--device', default='EFCF49F6-4A74-422E-B934-E97F234238B9')
+    parser.add_argument('--runner', type=pathlib.Path, required=True)
+    parser.add_argument('--output', type=pathlib.Path, required=True)
+    args = parser.parse_args()
+    out = args.output.resolve(); out.mkdir()
+    received, writes = [], []
+    expected = {}
+    for suffix, mime in [('jpg', 'image/jpeg'), ('mov', 'video/quicktime')]:
+        data = (ROOT/'App/HMobilePinchUITests/LiveShareFixtures'/('Invented.'+suffix)).read_bytes()
+        expected[mime] = {'sha256':hashlib.sha256(data).hexdigest(), 'bytes':len(data)}
+    def configure(mock):
+        if 'video/*' not in mock.DEMO_CONTRACT['ingest']['accepts']: mock.DEMO_CONTRACT['ingest']['accepts'].append('video/*')
+        original = mock.hmc_send
+        def send(sid, targets, sub):
+            spool = mock.HMC_SPOOL[sid]
+            row = {'filename':spool['filename'], 'mime':spool['mime'], 'bytes':len(spool['data']),
+                   'sha256':hashlib.sha256(spool['data']).hexdigest(), 'targets':targets, 'user':sub}
+            status, body = original(sid, targets, sub)
+            row.update(status=status, results=[r['result'] for r in body.get('receipts',[])])
+            received.append(row)
+            return status, body
+        mock.hmc_send = send
+        original_post = mock.H.do_POST
+        def post(handler):
+            path = handler.path.split('?')[0]
+            if path not in ['/_hmc/api/login','/_hmc/api/logout','/_hmc/api/refresh']: writes.append({'method':'POST','path':path})
+            return original_post(handler)
+        mock.H.do_POST = post
+    start = runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))['start']
+    helpers = runpy.run_path(str(ROOT/'scripts/pinch-probe'))
+    with start(ROOT,out,'three',configure=configure) as (origin,_):
+        products = args.runner.resolve()/'Build/Products'
+        config = plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes())
+        config = helpers['expand_testroot'](config,products)
+        target = list(helpers['xctestrun_targets'](config))[0]
+        app = products/'Debug-iphonesimulator/HMobile.app'
+        info = plistlib.loads((app/'PlugIns/HMShare.appex/Info.plist').read_bytes())
+        rule = info['NSExtension']['NSExtensionAttributes']['NSExtensionActivationRule']
+        target.setdefault('TestingEnvironmentVariables',{}).update(HM_SHARE_PORT=origin.rsplit(':',1)[1],
+            HM_SHARE_RULE_B64=base64.b64encode(rule.encode()).decode(),HM_SHARE_DIRECTED='1' if args.directed else '0')
+        target['UITargetAppPath'] = str(app)
+        path = out/'live-share.xctestrun'; path.write_bytes(plistlib.dumps(config))
+        for command in [['uninstall',args.device,'com.arzumani.hmobile'],['install',args.device,str(app)],
+                        ['privacy',args.device,'revoke','photos','com.arzumani.hmobile']]:
+            subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,check=command[0]!='uninstall')
+        with (out/'test.log').open('w') as log:
+            result = subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+args.device,
+                '-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/LiveShareChecks',
+                '-resultBundlePath',str(out/'live-share.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+        cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.LiveShareChecks (\w+)\]' (passed|failed)",(out/'test.log').read_text()))
+        correct = (len(received)==2 and {r['mime'] for r in received}==set(expected)
+            and all(r['sha256']==expected[r['mime']]['sha256'] and r['bytes']==expected[r['mime']]['bytes']
+                and r['targets']==([{'app':'demo'}] if args.directed else 'auto') and r['user']=='alice' and r['status']==200 and r['results']==['delivered'] for r in received)
+            and writes==[{'method':'POST','path':'/_hmc/api/ingest'}]*2)
+        report = {'revision':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
+            'dirty':bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT).strip()),
+            'appSHA256':hashlib.sha256((app/'HMobile.debug.dylib').read_bytes()).hexdigest(),
+            'extensionSHA256':hashlib.sha256(next((p for p in [app/'PlugIns/HMShare.appex/HMShare.debug.dylib',app/'PlugIns/HMShare.appex/HMShare'] if p.exists())).read_bytes()).hexdigest(),
+            'activationRuleSHA256':hashlib.sha256(rule.encode()).hexdigest(), 'cases':cases, 'expected':expected,
+            'received':received, 'writes':writes, 'independentOriginalBytesAndReceipts':correct,'testExitCode':result.returncode}
+        report['passed'] = (not report['dirty'] and result.returncode==0 and set(cases)==CHECKS and all(v=='passed' for v in cases.values()) and correct)
+        (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+        print(json.dumps(report)); return 0 if report['passed'] else 1
+
+if __name__ == '__main__': raise SystemExit(main())

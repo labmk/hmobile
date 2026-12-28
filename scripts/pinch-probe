@@ -1,0 +1,425 @@
+#!/usr/bin/env python3
+"""Local gallery XCUITest runner and first-parent bisect. No credentials are written.
+
+Exit 0: valid input and column transitions pass; 1: measured app regression;
+2: invalid probe/build/authentication/input, never a regression classification.
+xcresult bundles can contain real screenshots and must remain local.
+"""
+import argparse
+import hashlib
+import json
+import pathlib
+import plistlib
+import runpy
+import shutil
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEFAULT_DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+
+
+def command(args, log=None, check=True, cwd=ROOT, **kwargs):
+    if log:
+        with pathlib.Path(log).open("wb") as stream:
+            result = subprocess.run(args, cwd=cwd, stdout=stream, stderr=subprocess.STDOUT, **kwargs)
+    else:
+        result = subprocess.run(args, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
+    if check and result.returncode:
+        raise RuntimeError("command failed; inspect local log: " + str(log or args[0]))
+    return result
+
+
+def git(*args):
+    return command(["git", *args]).stdout.decode().strip()
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def classify_report(report, full=False, exit_code=None, focus=None):
+    """Only verified two-touch input and rendered columns can establish a regression."""
+    if not isinstance(report, dict) or report.get("schema") != 3 or report.get("releasePolicy") != "filled":
+        return "invalid"
+    initial = report.get("initial", {})
+    style = initial.get("style", {})
+    lower, upper = style.get("minimumColumns", 0), style.get("maximumColumns", 0)
+    if initial.get("error") or not (1 <= lower < upper <= 6) or not lower <= initial.get("columns", 0) <= upper:
+        return "invalid"
+    if "fixture" in report:
+        declaration = report["fixture"]["declaration"]
+        if (report.get("source") != "loopback" or style.get("declaredColumns") != declaration["columns"] or
+                style.get("declaredTile") != declaration["tile"] or style.get("declared") is not True or
+                (lower, upper) != (min(declaration["columns"]), max(declaration["columns"])) or
+                style.get("start") != 2 or initial.get("columns") != 2 or initial.get("savedColumns") is not None):
+            return "invalid"
+    rows = report.get("rows")
+    pairs = {(n, n + 1) for n in range(lower, upper)} | {(n + 1, n) for n in range(lower, upper)}
+    if full:
+        pairs |= {(lower, upper), (upper, lower)}
+        if upper >= 5 and lower <= 2:
+            pairs.add((2, 5))
+    expected = {(mode, start, target) for mode in (["mid", "top", "fast"] if full else ["mid"])
+                for start, target in pairs}
+    if focus:
+        if report.get("selection") != focus:
+            return "invalid"
+        mode, start, target = focus.split(":")
+        expected = {(mode, int(start), int(target))}
+    elif report.get("selection"):
+        return "invalid"
+    if not isinstance(rows, list) or len(rows) != len(expected):
+        return "invalid"
+    if {(r.get("mode"), r.get("start"), r.get("target")) for r in rows} != expected:
+        return "invalid"
+    if "fixture" in report:
+        requests = report["fixture"].get("requests", {})
+        if requests.get("loginRequests", 0) < len(rows) + 1 or requests.get("thumbnailRequests", 0) < 1:
+            return "invalid"
+    passed = True
+    for row in rows:
+        before, after = row.get("before", {}), row.get("after", {})
+        if row.get("error") or before.get("columns") != row["start"] or row.get("observedColumnsBefore") != row["start"]:
+            return "invalid"
+        if before.get("style") != style:
+            return "invalid"
+        if before.get("minimumColumns", 100) > min(row["start"], row["target"]) or before.get("maximumColumns", 0) < max(row["start"], row["target"]):
+            return "invalid"
+        steps = row.get("steps")
+        if not isinstance(steps, list) or len(steps) != 1:
+            return "invalid"
+        previous = before
+        for step in steps:
+            sb, sa = step.get("before", {}), step.get("after", {})
+            if sb.get("columns") != previous.get("columns") or sb.get("rawSerial") != previous.get("rawSerial"):
+                return "invalid"
+            if step.get("observedColumnsBefore") != sb.get("columns"):
+                return "invalid"
+            if sa.get("rawSerial", -1) <= sb.get("rawSerial", -1) or sa.get("peakTouches", 0) < 2:
+                return "invalid"
+            if sa.get("rawStartTouchesInsideViewport") != 2:
+                return "invalid"
+            if row["target"] < row["start"]:
+                if sa.get("rawMaximumScale", 1) < 1 + (row["start"] / row["target"] - 1) * 0.9:
+                    return "invalid"
+                progressed = sa.get("columns") == row["target"]
+            else:
+                if sa.get("rawMinimumScale", 1) > 1 - (1 - row["start"] / row["target"]) * 0.9:
+                    return "invalid"
+                progressed = isinstance(sa.get("columns"), int) and sb["columns"] < sa["columns"] <= row["target"]
+            passed = passed and progressed and step.get("observedColumnsAfter") == sa.get("columns")
+            previous = sa
+        if after != previous:
+            return "invalid"
+        passed = passed and not row.get("pinchOpenedViewer") and after.get("columns") == row["target"] and row.get("observedColumnsAfter") == row["target"]
+    known_acceptance_failure = full and acceptance(report) == "failed" and exit_code == 65
+    if passed and exit_code not in (None, 0) and not known_acceptance_failure:
+        return "invalid"
+    return "good" if passed else "bad"
+
+
+def release_assessment(row):
+    """Allow measured grid/boundary drift, never a shifted or missing gallery."""
+    a = row.get("after", {})
+    reasons = []
+    if row.get("firstRowFilled") is False:
+        return ["leading_row_has_empty_cells"]
+    if not a.get("anchorObserved") or row.get("heldMatchesNominalTile") is not True:
+        return ["held_picture_missing"]
+    before, after = row.get("gridBoundsBefore", []), row.get("gridBoundsAfter", [])
+    if len(before) != 2 or len(after) != 2 or any(abs(x - y) > 2 for x, y in zip(before, after)):
+        return ["grid_bounds_shifted"]
+    frame, viewport, centroid = row.get("nominalTileFrameAfter", []), a.get("viewportFrame", []), row.get("inputCentroid", [])
+    if len(frame) != 4 or len(viewport) != 4 or len(centroid) != 2:
+        return ["geometry_missing"]
+    if min(frame[0] + frame[2], viewport[0] + viewport[2]) - max(frame[0], viewport[0]) <= 4 or min(frame[1] + frame[3], viewport[1] + viewport[3]) - max(frame[1], viewport[1]) <= 4:
+        return ["held_picture_hidden"]
+    dx, dy = a.get("offsetX"), a.get("offsetY")
+    ux, uy = row.get("xcuiNominalOffsetX"), row.get("xcuiNominalOffsetY")
+    if any(not isinstance(value, (int, float)) for value in [dx, dy, ux, uy]) or abs(dx - ux) > 8 or abs(dy - uy) > 8:
+        return ["geometry_disagrees"]
+    bounded = abs(a.get("scrollViewportHeight", -999) - viewport[3]) <= 8
+    offset = a.get("scrollOffsetY", float("inf"))
+    top = bounded and abs(offset - a.get("scrollMinimumY", -float("inf"))) <= 2
+    bottom = bounded and abs(offset - a.get("scrollMaximumY", float("inf"))) <= 2
+    distance_x = max(frame[0] - centroid[0], centroid[0] - frame[0] - frame[2], 0)
+    if distance_x <= 8 or (a.get("anchorLeadingBoundary") is True and row.get("firstRowFilled") is True) or (top and a.get("anchorLeadingBoundary") is True) or not after[0] <= centroid[0] <= after[1]:
+        reasons.append("within_tolerance" if max(abs(dx), abs(ux)) <= 8 else "grid_alignment")
+    else:
+        return ["horizontal_anchor_unexplained"]
+    if max(abs(dy), abs(uy)) <= 8:
+        reasons.append("within_tolerance")
+    elif top and max(dy, uy) <= 8:
+        reasons.append("content_top_boundary")
+    elif bottom and min(dy, uy) >= -8:
+        reasons.append("content_bottom_boundary")
+    else:
+        return ["vertical_anchor_unexplained"]
+    if row.get("tapOpened") is not True or row.get("singleFingerScrollChanged") is not True:
+        return ["tap_or_scroll_failed"]
+    return reasons
+
+
+def acceptance(report):
+    allowed = {"within_tolerance", "grid_alignment", "content_top_boundary", "content_bottom_boundary"}
+    if report.get("releasePolicy") != "filled":
+        return "failed"
+    return ("passed" if all(set(release_assessment(row)) <= allowed for row in report["rows"]) else "failed") if report.get("rows") else "not_run"
+
+
+def build_runner(output, device):
+    derived = output / "runner"
+    command(["xcodebuild", "-project", "App/HMobile.xcodeproj", "-scheme", "HMobilePinch",
+             "-destination", "platform=iOS Simulator,id=" + device, "-derivedDataPath", str(derived),
+             "build-for-testing"], log=output / "runner-build.log")
+    return derived
+
+
+def instrument(source):
+    path = source / "App/HMobile/Gallery.swift"
+    text = path.read_text()
+    original = digest(path)
+    callbacks = "private func changed(_ m: CGFloat, _ at: CGPoint?)" in text
+    if "GalleryProbeOverlay" not in text:
+        tile = ".modifier(TileFrame(id: it.id, frames: tiles))"
+        if text.count(tile) != 1:
+            raise RuntimeError("unsupported historical tile instrumentation; not a regression")
+        text = text.replace(tile, tile + "\n        .modifier(GalleryProbeTile(id: it.id))", 1)
+        stored = "static func stored(_ key: String, _ s: GalleryStyle) -> Int {"
+        if text.count(stored) != 1:
+            raise RuntimeError("historical initial-column adapter missing; not a regression")
+        text = text.replace(stored, stored + "\n        #if DEBUG\n        if let n = GalleryPinchProbe.initialColumns(key: key, range: s.columns) { return n }\n        #endif", 1)
+        marker = "struct PinchColumns: ViewModifier"
+        if text.count(marker) != 1:
+            raise RuntimeError("historical PinchColumns missing; not a regression")
+        prefix, body = text.split(marker, 1)
+        if ".clipped()" not in body:
+            raise RuntimeError("historical viewport clipping missing; not a regression")
+        body = body.replace(".clipped()", ".clipped()\n            .modifier(GalleryProbeOverlay(key: key, columns: columns, range: range))", 1)
+        if callbacks:
+            patches = [
+                ("private func changed(_ m: CGFloat, _ at: CGPoint?) {", "\n        #if DEBUG\n        if GalleryPinchProbe.shared.matches(key) { GalleryPinchProbe.shared.changed(m) }\n        #endif"),
+                ("private func begin(at p: CGPoint) {", "\n        #if DEBUG\n        if GalleryPinchProbe.shared.matches(key) { GalleryPinchProbe.shared.began() }\n        #endif"),
+                ("n = min(max(n, range.lowerBound), range.upperBound)", "\n        #if DEBUG\n        GalleryPinchProbe.shared.settle(key: key, target: n, id: held ?? \"\", frames: frames, within: within, finger: CGPoint(x: start.x + shift.width, y: start.y + shift.height), viewport: size)\n        #endif"),
+                ("func handleUIGestureRecognizerAction(_ r: UIPinchGestureRecognizer, context: Context) {", "\n        #if DEBUG\n        if GalleryPinchProbe.shared.enabled { GalleryPinchProbe.shared.recognizer(r.state.rawValue, scale: r.scale, touches: r.numberOfTouches) }\n        #endif"),
+            ]
+            for needle, addition in patches:
+                if body.count(needle) != 1:
+                    raise RuntimeError("unsupported callback instrumentation; not a regression")
+                body = body.replace(needle, needle + addition, 1)
+        text = prefix + marker + body
+    text = text.replace("GalleryProbeOverlay(key: key, columns: columns)",
+                        "GalleryProbeOverlay(key: key, columns: columns, range: range)")
+    if "GalleryProbeScrollContent()" not in text:
+        needle = "                }\n                if loading { ProgressView().padding() }"
+        if text.count(needle) != 1:
+            raise RuntimeError("historical scroll-content adapter missing")
+        text = text.replace(needle, "                }\n                .modifier(GalleryProbeScrollContent())\n                if loading { ProgressView().padding() }", 1)
+    if "GalleryProbeViewport(" not in text:
+        needle = ".modifier(PinchColumns("
+        if text.count(needle) != 1:
+            raise RuntimeError("historical scroll viewport adapter missing")
+        text = text.replace(needle, ".modifier(GalleryProbeViewport(key: key))\n            " + needle, 1)
+    if "GalleryProbeResolvedStyle(" not in text:
+        needle = ".overlay(alignment: .trailing) { trailing?(proxy) }"
+        if text.count(needle) != 1:
+            raise RuntimeError("historical resolved-style adapter missing")
+        text = text.replace(needle, needle + "\n            .modifier(GalleryProbeResolvedStyle(key: key, crops: style.crops, range: style.columns, start: style.start, declared: model.declared, tile: entity.gallery?.tile, counts: entity.gallery?.columns))", 1)
+    path.write_text(text)
+    detail = source / "App/HMobile/ItemDetailView.swift"
+    original_detail = digest(detail)
+    dt = detail.read_text()
+    if "GalleryProbeViewer()" not in dt:
+        needle = ".appTheme(model.all.theme)"
+        if dt.count(needle) != 1:
+            raise RuntimeError("historical viewer adapter missing")
+        detail.write_text(dt.replace(needle, needle + "\n            .modifier(GalleryProbeViewer())", 1))
+    helper = (ROOT / "App/HMobile/GalleryPinchProbe.swift").read_text()
+    helper = helper.replace("static let callbackInstrumentationAvailable = true",
+                            "static let callbackInstrumentationAvailable = " + str(callbacks).lower())
+    probe = source / "App/HMobile/GalleryPinchProbe.swift"
+    probe.write_text(helper)
+    return {"galleryOriginalSHA256": original, "galleryInstrumentedSHA256": digest(path),
+            "detailOriginalSHA256": original_detail, "detailInstrumentedSHA256": digest(detail),
+            "probeSHA256": digest(probe), "callbackInstrumentation": callbacks}
+
+
+def xctestrun_targets(data):
+    if "TestConfigurations" in data:
+        for configuration in data["TestConfigurations"]:
+            yield from configuration["TestTargets"]
+    else:
+        yield from (value for value in data.values() if isinstance(value, dict) and "TestBundlePath" in value)
+
+
+def expand_testroot(value, root):
+    if isinstance(value, str):
+        return value.replace("__TESTROOT__", str(root))
+    if isinstance(value, dict):
+        return {key: expand_testroot(item, root) for key, item in value.items()}
+    if isinstance(value, list):
+        return [expand_testroot(item, root) for item in value]
+    return value
+
+
+def run_revision(revision, output, device, runner, full=False, input_target="paths", fixture=None, focus=None):
+    sha = git("rev-parse", revision + "^{commit}")
+    work = output / sha[:12]
+    if work.exists():
+        raise RuntimeError("evidence directory already exists; choose a new --output")
+    source = work / "source"
+    source.mkdir(parents=True)
+    archive = command(["git", "archive", "--format=tar", sha]).stdout
+    command(["tar", "-xf", "-", "-C", str(source)], input=archive)
+    local = ROOT / "App/Config/Local.xcconfig"
+    if local.exists():
+        shutil.copy2(local, source / "App/Config/Local.xcconfig")
+    provenance = instrument(source)
+    products = work / "runnerProducts"
+    shutil.copytree(runner / "Build/Products", products)
+    binaries = list(products.glob("**/HMobilePinchUITests.xctest/HMobilePinchUITests"))
+    if len(binaries) != 1:
+        raise RuntimeError("cannot identify the exact test-runner binary")
+    provenance["runnerBinarySHA256"] = digest(binaries[0])
+    derived = work / "build"
+    command(["xcodebuild", "-project", str(source / "App/HMobile.xcodeproj"), "-scheme", "HMobile",
+             "-destination", "platform=iOS Simulator,id=" + device, "-derivedDataPath", str(derived), "build"],
+            log=work / "build.log")
+    app = derived / "Build/Products/Debug-iphonesimulator/HMobile.app"
+    with (app / "Info.plist").open("rb") as stream:
+        version = plistlib.load(stream).get("CFBundleShortVersionString")
+    candidates = list((runner / "Build/Products").glob("HMobilePinch_*.xctestrun"))
+    if len(candidates) != 1:
+        raise RuntimeError("expected exactly one HMobilePinch xctestrun file")
+    original = candidates[0]
+    with original.open("rb") as stream:
+        config = expand_testroot(plistlib.load(stream), products)
+    targets = list(xctestrun_targets(config))
+    if len(targets) != 1:
+        raise RuntimeError("expected exactly one UI-test target")
+    targets[0]["UITargetAppPath"] = str(app)
+    targets[0]["UITargetAppBundleIdentifier"] = "com.arzumani.hmobile"
+    targets[0].setdefault("EnvironmentVariables", {})["HM_PINCH_TARGET"] = input_target
+    targets[0].setdefault("TestingEnvironmentVariables", {})["HM_PINCH_TARGET"] = input_target
+    if fixture:
+        port = fixture[0].rsplit(":", 1)[1]
+        targets[0]["EnvironmentVariables"]["HM_PINCH_PORT"] = port
+        targets[0]["TestingEnvironmentVariables"]["HM_PINCH_PORT"] = port
+    if focus:
+        targets[0]["TestingEnvironmentVariables"]["HM_PINCH_FOCUS"] = focus
+    generated = work / "probe.xctestrun"
+    with generated.open("wb") as stream:
+        plistlib.dump(config, stream)
+    # The app container is disposable test state. Never delete the simulator photo library.
+    command(["xcrun", "simctl", "uninstall", device, "com.arzumani.hmobile"], check=False)
+    command(["xcrun", "simctl", "install", device, str(app)])
+    command(["xcrun", "simctl", "privacy", device, "revoke", "photos", "com.arzumani.hmobile"])
+    bundle = work / "probe.xcresult"
+    test = "testAcceptance" if full else "testHistoricalColumns"
+    result = command(["xcodebuild", "test-without-building", "-xctestrun", str(generated),
+        "-destination", "platform=iOS Simulator,id=" + device, "-parallel-testing-enabled", "NO",
+        "-collect-test-diagnostics", "never", "-test-timeouts-enabled", "YES",
+        "-default-test-execution-time-allowance", "2400" if full else "600",
+        "-maximum-test-execution-time-allowance", "2400" if full else "600",
+        "-only-testing:HMobilePinchUITests/GalleryPinchTests/" + test,
+        "-resultBundlePath", str(bundle)], log=work / "test.log", check=False, timeout=2520 if full else 720)
+    reports = []
+    for line in (work / "test.log").read_text(errors="replace").splitlines():
+        if "HM_PINCH_METRICS " in line:
+            value = json.loads(line.split("HM_PINCH_METRICS ", 1)[1])
+            if isinstance(value, dict) and value.get("schema") == 3 and "rows" in value:
+                reports.append(value)
+    if not reports:
+        attachments = work / "attachments"
+        command(["xcrun", "xcresulttool", "export", "attachments", "--path", str(bundle),
+                 "--output-path", str(attachments), "--filter", "*.json"], log=work / "export.log")
+        for path in attachments.glob("*.json"):
+            value = json.loads(path.read_text())
+            if isinstance(value, dict) and value.get("schema") == 3 and "rows" in value:
+                reports.append(value)
+    if len(reports) != 1:
+        raise RuntimeError("missing/ambiguous anonymous metrics attachment; inspect local result, do not classify")
+    report = reports[0]
+    report.update(revision=sha, version=version, instrumentation=provenance, xcodebuildExitCode=result.returncode)
+    if fixture:
+        report["fixture"] = fixture[1]
+    report["classification"] = classify_report(report, full, result.returncode, focus)
+    report["acceptance"] = acceptance(report) if full else "not_run"
+    report["releaseAssessments"] = [{"mode": row["mode"], "start": row["start"], "target": row["target"], "reasons": release_assessment(row)} for row in report["rows"]]
+    (work / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({"revision": sha, "version": version, "classification": report["classification"],
+        "report": str(work / "report.json"), "stages": [{"mode": row["mode"], "start": row["start"],
+        "target": row["target"], "columns": row.get("after", {}).get("columns"),
+        "peakTouches": row.get("after", {}).get("peakTouches"),
+        "callbacks": row.get("after", {}).get("callbacks"), "error": row.get("error")}
+        for row in report["rows"]]}), flush=True)
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--device", default=DEFAULT_DEVICE)
+    parser.add_argument("--runner", type=pathlib.Path)
+    parser.add_argument("--input-target", choices=["paths", "tile", "viewport"], default="paths")
+    parser.add_argument("--fixture", choices=["five", "three", "whole"],
+                        help="use the pinned loopback mock and invented PNGs instead of live HMFoto")
+    parser.add_argument("--focus", help="diagnose one case, e.g. fast:2:5; never a complete-matrix verdict")
+    commands = parser.add_subparsers(dest="mode", required=True)
+    commands.add_parser("build-runner")
+    run = commands.add_parser("run"); run.add_argument("revision"); run.add_argument("--full", action="store_true")
+    bisect = commands.add_parser("bisect"); bisect.add_argument("good"); bisect.add_argument("bad")
+    args = parser.parse_args()
+    args.output = args.output.resolve()
+    if args.output == ROOT or ROOT in args.output.parents:
+        raise RuntimeError("keep live-data xcresult bundles outside the repository")
+    args.output.mkdir(parents=True, exist_ok=True)
+    runner = args.runner.resolve() if args.runner else build_runner(args.output, args.device)
+    if args.mode == "build-runner":
+        print(runner); return 0
+    if args.mode == "run":
+        if args.focus:
+            parts = args.focus.split(":")
+            if len(parts) != 3 or parts[0] not in ("mid", "top", "fast") or any(x not in "123456" for x in parts[1:]) or parts[1] == parts[2]:
+                raise RuntimeError("--focus requires mode:start:target with distinct supported counts")
+        if args.fixture:
+            start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+            with start(ROOT, args.output, args.fixture) as fixture:
+                report = run_revision(args.revision, args.output, args.device, runner, args.full, args.input_target, fixture, args.focus)
+        else:
+            report = run_revision(args.revision, args.output, args.device, runner, args.full, args.input_target, focus=args.focus)
+        verdict = report["classification"]
+        if args.full and verdict != "invalid" and report["acceptance"] == "failed":
+            return 1
+        return {"good": 0, "bad": 1, "invalid": 2}[verdict]
+    if args.fixture:
+        raise RuntimeError("fixture mode is for run, not historical bisect")
+    good, bad = (git("rev-parse", ref + "^{commit}") for ref in [args.good, args.bad])
+    command(["git", "merge-base", "--is-ancestor", good, bad])
+    commits = [good] + git("rev-list", "--first-parent", "--reverse", good + ".." + bad).splitlines()
+    seen = {}
+    def classify(sha):
+        if sha not in seen:
+            seen[sha] = run_revision(sha, args.output, args.device, runner, input_target=args.input_target)["classification"]
+        if seen[sha] == "invalid":
+            raise RuntimeError("invalid harness result; no bisect conclusion")
+        return seen[sha]
+    if classify(good) != "good" or classify(bad) != "bad":
+        raise RuntimeError("endpoints do not form a good/bad bracket; no first-bad conclusion")
+    lo, hi = 0, len(commits)-1
+    while hi-lo > 1:
+        mid = (lo+hi)//2
+        if classify(commits[mid]) == "good": lo = mid
+        else: hi = mid
+    summary = {"lastGood": commits[lo], "firstBad": commits[hi], "tested": seen}
+    (args.output / "bisect.json").write_text(json.dumps(summary, indent=2) + "\n")
+    print(json.dumps(summary)); return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as error:
+        print("pinch-probe: " + str(error), file=sys.stderr)
+        sys.exit(2)

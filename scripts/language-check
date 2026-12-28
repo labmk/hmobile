@@ -1,0 +1,98 @@
+#!/usr/bin/env python3
+"""scripts/language-check [build folder]: the app's words exist in every language it ships.
+
+Reads App/Common/Localizable.xcstrings and App/HMobile/InfoPlist.xcstrings and fails on
+- a text without German or Russian, or with an empty one,
+- a plural form missing (English and German need one/other, Russian one/few/many/other),
+- a translation whose placeholders differ from the English ones,
+- a `translated("...")` in the sources that the catalog does not know (texts without a value in
+  them; the ones with a value need the compiler, see below).
+
+With a build folder it also compares the catalog with what the compiler found (*.stringsdata,
+SWIFT_EMIT_LOC_STRINGS): every text of the app is in the catalog, and the catalog holds none that
+the app no longer shows. Not a word list of its own: hmkit blocks/i18n.md asks for exactly this.
+"""
+import json, os, re, sys
+from pathlib import Path
+
+root = Path(__file__).resolve().parent.parent
+catalog = root / "App/Common/Localizable.xcstrings"
+plist = root / "App/HMobile/InfoPlist.xcstrings"
+languages = ("de", "ru")
+forms = {"en": {"one", "other"}, "de": {"one", "other"}, "ru": {"one", "few", "many", "other"}}
+# Shown through a value, so no compiler finds them (CalendarView's modes).
+by_value = {"Day", "3 days", "Work week", "Week", "Month", "Year"}
+bad = []
+
+
+def places(text):
+    found = re.findall(r"%(?:\d+\$)?(@|lld|lf|%)", text)
+    return sorted(found)
+
+
+def check(key, language, entry, source):
+    if "stringUnit" in entry:
+        texts = {"": entry["stringUnit"]["value"]}
+    else:
+        plural = entry.get("variations", {}).get("plural", {})
+        texts = {name: form["stringUnit"]["value"] for name, form in plural.items()}
+        if set(texts) != forms[language]:
+            bad.append(f"{language}: plural forms {sorted(texts)}: {key!r}")
+    for name, text in texts.items():
+        if not text.strip():
+            bad.append(f"{language}: empty: {key!r}")
+        want, got = places(source), places(text)
+        # "this file" may leave the number out, in a plural form only.
+        if want != got and not (name and [p for p in want if p != "lld"] == got):
+            bad.append(f"{language}: placeholders {got}, English {want}: {key!r}")
+
+
+def read(path):
+    strings = json.loads(path.read_text())["strings"]
+    for key, entry in strings.items():
+        if entry.get("shouldTranslate") is False:
+            continue
+        held = entry.get("localizations", {})
+        source = held.get("en", {}).get("stringUnit", {}).get("value", key)
+        for language in languages:
+            if language not in held:
+                bad.append(f"{language}: missing: {key!r}")
+        for language, value in held.items():
+            check(key, language, value, source)
+    return set(strings)
+
+
+known = read(catalog)
+read(plist)
+
+sources = [p for part in ("App/HMobile", "App/Common", "App/HMShare", "App/HMWidgets", "Sources")
+           for p in (root / part).rglob("*.swift")]
+for path in sources:
+    for text in re.findall(r'\btranslated\("((?:[^"\\]|\\.)*)"', path.read_text()):
+        if "\\(" in text:
+            continue
+        key = text.replace("\\n", "\n").replace('\\"', '"')
+        if key not in known:
+            bad.append(f"not in the catalog: {key!r} ({path.relative_to(root)})")
+
+built = ""
+if len(sys.argv) > 1:
+    used = set()
+    for path in Path(sys.argv[1]).rglob("*.stringsdata"):
+        data = json.loads(path.read_text())
+        if not os.path.realpath(data["source"]).startswith(os.path.realpath(root) + os.sep) \
+           or not os.path.exists(data["source"]):
+            continue
+        used |= {e["key"] for table in data.get("tables", {}).values() for e in table}
+    if len(used) < 500:
+        bad.append(f"{sys.argv[1]} holds only {len(used)} texts: not a build of this checkout")
+    else:
+        bad += [f"not in the catalog: {k!r}" for k in sorted(used - known) if k.strip()]
+        bad += [f"no longer shown: {k!r}" for k in sorted(known - used - by_value)]
+        built = f"; {len(used)} texts of the build all there"
+
+if bad:
+    print("\n".join(bad), file=sys.stderr)
+    print(f"language-check: {len(bad)} to fix in {catalog.relative_to(root)}", file=sys.stderr)
+    sys.exit(1)
+print(f"{len(known)} texts, complete in German and Russian{built}")

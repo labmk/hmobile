@@ -1,0 +1,138 @@
+#!/usr/bin/env python3
+"""Declared trip tools with invented state, typed originals and independently checked mutations."""
+import argparse, copy, os, hashlib, json, pathlib, plistlib, re, runpy, subprocess
+from urllib.parse import parse_qs, urlsplit
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+DEVICE = os.environ.get("HM_PROBE_DEVICE", "EFCF49F6-4A74-422E-B934-E97F234238B9")
+CHECKS={'testEmptyTripOffersADocument','testToolsFilesAndBack','testScopedDocumentSearch','testConditionalEditRefusalAndDraft','testNotesCreateEditDelete','testManualCreateDeleteAndCancel','testMissingFilesAndRefusedArchive','testLargeTools','testExpandedFieldsWrapFully'}
+
+def pdf():
+    objects=[b'<< /Type /Catalog /Pages 2 0 R >>', b'<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>']
+    for number,content in [(1,b'BT /F1 20 Tf 50 700 Td (Invented trip kit, page 1) Tj ET'),(2,b'BT /F1 20 Tf 50 700 Td (Invented trip kit, page 2) Tj ET')]:
+        pageid=3 if number==1 else 5;streamid=pageid+1
+        objects += [f'<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Resources << /Font << /F1 7 0 R >> >> /Contents {streamid} 0 R >>'.encode(), b'<< /Length '+str(len(content)).encode()+b' >>\nstream\n'+content+b'\nendstream']
+    objects += [b'<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>']
+    data=b'%PDF-1.4\n';offsets=[0]
+    for index,obj in enumerate(objects,1): offsets.append(len(data));data+=f'{index} 0 obj\n'.encode()+obj+b'\nendobj\n'
+    start=len(data);data+=f'xref\n0 {len(offsets)}\n0000000000 65535 f \n'.encode()
+    data+=b''.join(f'{o:010d} 00000 n \n'.encode() for o in offsets[1:])
+    return data+f'trailer\n<< /Size {len(offsets)} /Root 1 0 R >>\nstartxref\n{start}\n%%EOF\n'.encode()
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--only',choices=sorted(CHECKS));p.add_argument('--appearance',choices=['light','dark'],default='light');args=p.parse_args()
+    out=args.output.resolve();out.mkdir();reads=[];writes=[];downloads=[];states={};failures={}
+    original_pdf=pdf();calendar=b'BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//HM//Invented//EN\r\nBEGIN:VEVENT\r\nUID:invented@example.test\r\nDTSTART:20270510T090000Z\r\nSUMMARY:Invented journey\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n';passfile=b'PK\x05\x06'+b'\0'*18
+    files={'kit':(original_pdf,'application/pdf','Invented-trip-kit.pdf'),'calendar':(calendar,'text/calendar','Invented-trip.ics'),'d1':(original_pdf,'application/pdf','Invented boarding pass.pdf'),'d2':(passfile,'application/vnd.apple.pkpass','Invented pass.pkpass'),'d3':(original_pdf,'application/pdf','Invented hotel.pdf')}
+    def descriptor(key):
+        data,mime,name=files[key];return {'path':('kit?trip=t1' if key=='kit' else 'calendar?trip=t1' if key=='calendar' else 'files/'+key),'mime':mime,'name':name,'bytes':len(data)}
+    def dataset(user):
+        if user in states:return states[user]
+        data=json.loads((ROOT/'docs/fixtures/hmtrip-journey.json').read_text());trip=data['trip'][0]
+        trip['archived']=False;trip['notes']=['hm://hmtrip/note/n1'];trip['kit']=descriptor('kit');trip['calendar']=descriptor('calendar');trip['passes']=[descriptor('d2')];trip['offline']=[descriptor('kit'),descriptor('d1'),descriptor('d2')]
+        for i,record in enumerate(data['record']):
+            record['ref']='I'+str(i+1);record['route']='Bluehaven → Amberport' if record.get('day')=='2027-05-10' else 'Amberport → Bluehaven'
+        data['record'][0].update(number='INV204',provider='Invented Air',travellers='Invented traveller, seat 4A',coach='Coach A',starts='2027-05-10T09:00:00Z',ends='2027-05-10T11:00:00Z',attachments=[descriptor('d1'),descriptor('d2')])
+        data['record'][3]['where']={'lat':50,'lon':10}
+        for doc in data['document']:doc['file']=descriptor(doc['id']);doc['trip']='hm://hmtrip/trip/t1';doc['_ocr']='invented kiwi phrase'
+        data['document'].append({'id':'foreign','name':'Other-trip kiwi.pdf','trip':'hm://hmtrip/trip/t2','_ocr':'invented kiwi phrase'})
+        data['note']=[{'id':'n1','body':'Original invented note','trip':'hm://hmtrip/trip/t1','added':'2027-05-01T12:00:00Z'}]
+        data['photo']=[{'id':'ph1','name':'Invented trip photo','thumb':'api/v1/pinchthumb/1.png','picture':'api/v1/pinchthumb/1.png','day':'2027-05-10','trip':'hm://hmtrip/trip/t1'}]
+        if user in ['missing','member']:
+            for key in ['kit','calendar','passes','offline']:trip[key]=None
+            for record in data['record']:record.pop('where',None)
+        if user=='empty':
+            data['trip'][1]['itinerary']=[]
+            for kind in ['record','document']:data[kind]=[r for r in data[kind] if r.get('trip')!='hm://hmtrip/trip/t2']
+        states[user]=data;return data
+    def configure(mock):
+        declaration=json.loads((ROOT/'docs/fixtures/hmtrip-tools-views.json').read_text());declaration.pop('theme',None)
+        mock.DEMO_VIEWS.clear();mock.DEMO_VIEWS.update(declaration);mock.DEMO_CONTRACT.update(app='hmtrip',name='HMTrip',contract='2.0',ingest={'url':'api/v1/ingest','accepts':['application/pdf'],'hints':['booking'],'into':['trip']})
+        mock.DEMO_PATHS={e['list']['path']:e for e in declaration['entities']}
+        for user in ['tools','search','edit','notes','create','missing','member','large','wrap','empty']:
+            mock.HMC_PEOPLE[user]=dict(mock.HMC_PEOPLE['alice'],handle=user,display='Invented '+user);mock.USERS[user]=user+'-pass'
+        original_get=mock.H.do_GET
+        kinds={'trips':'trip','records':'record','documents':'document','gaps':'gap','notes':'note','photos':'photo'}
+        def get(handler):
+            url=urlsplit(handler.path);path=url.path;q=parse_qs(url.query)
+            if path=='/__trip-tools/state':return handler.send(200,{'reads':reads,'writes':writes,'downloads':downloads})
+            if path.startswith('/demo/'):
+                who=handler.identity()
+                if path.startswith('/demo/api/hm/') or path in ['/demo/kit','/demo/calendar'] or path.startswith('/demo/files/'):
+                    if not who:return handler.send(401,{'error':'unauthenticated'})
+                    user=who['sub'];data=dataset(user);reads.append({'user':user,'path':path,'query':q})
+                    key='kit' if path=='/demo/kit' else 'calendar' if path=='/demo/calendar' else path.rsplit('/',1)[1] if path.startswith('/demo/files/') else None
+                    if key in files:
+                        body,mime,name=files[key];downloads.append({'user':user,'path':path,'query':q,'sha256':hashlib.sha256(body).hexdigest(),'bytes':len(body),'mime':mime,'name':name,'authenticated':True})
+                        handler.send_response(200);handler.send_header('Content-Type',mime);handler.send_header('Content-Length',str(len(body)));handler.send_header('Content-Disposition','attachment; filename="'+name+'"');handler.end_headers();return handler.wfile.write(body)
+                    parts=path[len('/demo/api/hm/'):].split('/');kind=kinds.get(parts[0])
+                    if kind:
+                        if len(parts)==1:
+                            rows=copy.deepcopy(data.get(kind,[]));trip=q.get('trip',[None])[0]
+                            if trip:rows=[r for r in rows if r.get('trip')=='hm://hmtrip/trip/'+trip]
+                            query=q.get('q',[''])[0].lower()
+                            if query:rows=[r for r in rows if query in json.dumps(r).lower()]
+                            start=int(q.get('after',['0'])[0]);page=rows[start:start+1] if kind in ['document','note'] else rows;next_=str(start+1) if kind in ['document','note'] and start+1<len(rows) else None
+                            for row in page:row.pop('_ocr',None)
+                            return handler.send(200,{'items':page,'next':next_})
+                        row=next((r for r in data.get(kind,[]) if r['id']==parts[1]),None)
+                        return handler.send(200,{k:v for k,v in row.items() if k!='_ocr'}) if row else handler.send(404,{'error':'gone'})
+            return original_get(handler)
+        mock.H.do_GET=get
+        def mutator(method):
+            original=getattr(mock.H,'do_'+method)
+            def handle(handler):
+                path=urlsplit(handler.path).path
+                if not path.startswith('/demo/api/hm/'):return original(handler)
+                who=handler.identity()
+                if not who:return handler.send(401,{'error':'unauthenticated'})
+                user=who['sub'];data=dataset(user);raw=handler.rfile.read(int(handler.headers.get('Content-Length','0')));body=json.loads(raw or b'{}');writes.append({'user':user,'method':method,'path':path,'body':body})
+                if user=='member':return handler.send(403,{'error':'Invented permission refusal'})
+                parts=path[len('/demo/api/hm/'):].split('/');kind=kinds.get(parts[0]);iid=parts[1] if len(parts)>1 else None;item=next((r for r in data.get(kind,[]) if r['id']==iid),None)
+                if len(parts)==2 and method=='PATCH' and item is not None:
+                    allowed={'trip':{'archived','name'},'note':{'body'}}.get(kind,set())
+                    if set(body)-allowed:return handler.send(400,{'error':'Unexpected fixture key'})
+                    item.update(body);return handler.send(200,item)
+                if kind=='trip' and item is not None and len(parts)==3 and parts[2]=='notes' and method=='POST':
+                    if body!={'body':'Invented new note'}:return handler.send(400,{'error':'Unexpected note'})
+                    note={'id':'n2','body':body['body'],'trip':'hm://hmtrip/trip/'+iid,'added':'2027-05-02T12:00:00Z'};data['note'].append(note);item['notes'].insert(0,'hm://hmtrip/note/n2');return handler.send(200,item)
+                if kind=='trip' and item is not None and len(parts)==4 and parts[2]=='records' and method=='POST':
+                    if parts[3]!='wish' or body!={'place':'Invented garden'}:return handler.send(400,{'error':'Unexpected booking'})
+                    record={'id':'created-1','title':'Invented manual wish','type':'wish','day':None,'place':body['place'],'trip':'hm://hmtrip/trip/'+iid,'documents':[]};data['record'].append(record);item['itinerary'].append('hm://hmtrip/record/created-1');return handler.send(201,item)
+                if kind=='record' and item is not None and len(parts)==3 and method=='PATCH':
+                    if item['type']!=parts[2] or body!={'number':'INV305'}:return handler.send(400,{'error':'Unexpected booking edit'})
+                    failures[user]=failures.get(user,0)+1
+                    if failures[user]==1:return handler.send(400,{'error':'Invented save refusal'})
+                    item.update(body);return handler.send(200,item)
+                if len(parts)==2 and method=='DELETE' and item is not None and kind in ['note','record']:
+                    data[kind]=[r for r in data[kind] if r['id']!=iid]
+                    for trip in data['trip']:
+                        field='notes' if kind=='note' else 'itinerary';trip[field]=[uri for uri in trip.get(field,[]) if uri!='hm://hmtrip/'+kind+'/'+iid]
+                    return handler.send(204)
+                return handler.send(404,{'error':'Unknown fixture mutation'})
+            return handle
+        for method in ['POST','PATCH','DELETE']:setattr(mock.H,'do_'+method,mutator(method))
+    start=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))['start'];helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'));revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+    with start(ROOT,out,'three',configure=configure) as (origin,_):
+        products=args.runner.resolve()/'Build/Products';config=plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes());config=helpers['expand_testroot'](config,products);target=list(helpers['xctestrun_targets'](config))[0];target.setdefault('TestingEnvironmentVariables',{})['HM_TRIP_TOOLS_PORT']=origin.rsplit(':',1)[1];target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app');run=out/'tools.xctestrun';run.write_bytes(plistlib.dumps(config))
+        appearance=subprocess.check_output(['xcrun','simctl','ui',DEVICE,'appearance'],text=True).strip();subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',args.appearance],check=True)
+        try:
+            for command in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,check=command[0]!='uninstall')
+            with (out/'test.log').open('w') as log:result=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(run),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/TripToolsChecks'+('/'+args.only if args.only else ''),'-resultBundlePath',str(out/'tools.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+        finally:
+            if appearance in ['light','dark']:subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',appearance],check=True)
+    cases=dict(re.findall(r"Test Case '-\[HMobilePinchUITests.TripToolsChecks (\w+)\]' (passed|failed)",(out/'test.log').read_text()));expected={args.only} if args.only else CHECKS
+    wanted=[]
+    def write(user,method,path,body):wanted.append({'user':user,'method':method,'path':'/demo/api/hm/'+path,'body':body})
+    if 'testConditionalEditRefusalAndDraft' in expected:
+        for _ in range(2):write('edit','PATCH','records/r1/transport',{'number':'INV305'})
+    if 'testNotesCreateEditDelete' in expected:
+        write('notes','POST','trips/t1/notes',{'body':'Invented new note'});write('notes','PATCH','notes/n2',{'body':'Edited invented note'});write('notes','DELETE','notes/n2',{})
+    if 'testManualCreateDeleteAndCancel' in expected:
+        write('create','POST','trips/t1/records/wish',{'place':'Invented garden'});write('create','DELETE','records/created-1',{})
+    if 'testMissingFilesAndRefusedArchive' in expected:write('member','PATCH','trips/t1',{'archived':True})
+    exact=sorted(map(lambda x:json.dumps(x,sort_keys=True),writes))==sorted(map(lambda x:json.dumps(x,sort_keys=True),wanted))
+    search_ok='testScopedDocumentSearch' not in expected or all(any(r['user']=='search' and r['path']=='/demo/api/hm/'+kind and r['query'].get('q')==['kiwi'] and r['query'].get('trip')==['t1'] for r in reads) for kind in ['records','documents'])
+    files_ok='testToolsFilesAndBack' not in expected or all(any(d['user']=='tools' and d['path']==path and d['mime']==mime and d['sha256']==hashlib.sha256(body).hexdigest() for d in downloads) for path,(body,mime,_) in [('/demo/kit',files['kit']),('/demo/calendar',files['calendar']),('/demo/files/d2',files['d2'])])
+    report={'revision':revision,'finalRevision':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),'dirty':bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT).strip()),'appSHA256':hashlib.sha256((products/'Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib').read_bytes()).hexdigest(),'cases':cases,'writes':writes,'reads':reads,'downloads':downloads,'exactWrites':exact,'scopedSearch':search_ok,'originalFiles':files_ok,'appearance':args.appearance,'testExitCode':result.returncode}
+    report['passed']=not report['dirty'] and report['revision']==report['finalRevision'] and result.returncode==0 and set(cases)==expected and all(v=='passed' for v in cases.values()) and exact and search_ok and files_ok;(out/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps({k:report[k] for k in ['revision','cases','exactWrites','scopedSearch','originalFiles','passed']}));return 0 if report['passed'] else 1
+if __name__=='__main__':raise SystemExit(main())

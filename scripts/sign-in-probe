@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Sign-in acceptance using invented loopback credentials and the production reveal control."""
+import threading, argparse, hashlib, json, pathlib, plistlib, re, runpy, subprocess
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", type=pathlib.Path, required=True)
+    p.add_argument("--runner", type=pathlib.Path, required=True)
+    p.add_argument("--device", default=DEVICE)
+    args = p.parse_args()
+    device = args.device
+    out = args.output.resolve(); out.mkdir()
+    writes = []
+    held, release = threading.Event(), threading.Event()
+    mode = {"state": "normal"}
+    reads = []
+    def configure(mock):
+        get, post = mock.H.do_GET, mock.H.do_POST
+        png = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["png"]
+        def warm_get(h):
+            if h.path.startswith("/__warm/"):
+                command = h.path.split("/")[-1]
+                if command == "held":
+                    if not held.wait(12): return h.send(408, {})
+                elif command == "release":
+                    release.set()
+                else: mode["state"] = command
+                return h.send(200, {})
+            if h.path == "/_hmc/api/me" and mode["state"] != "normal":
+                return h.send(401 if mode["state"] == "reject" else 500, {"error":"fixture"})
+            if h.path in ["/demo/warm.png", "/demo/delayed.png"]:
+                who = h.identity()["sub"]
+                reads.append((who, h.path))
+                if h.path.endswith("delayed.png") and who == "alice":
+                    release.clear()
+                    held.set()
+                    if not release.wait(25): return h.send(408, {})
+                    held.clear()
+                return h.send(200, png(11 if who == "alice" else 22, 10, 1), "image/png")
+            return get(h)
+        def warm_post(h):
+            if h.path == "/_hmc/api/refresh" and mode["state"] == "reject":
+                h.body()
+                return h.send(401, {"error":"expired"})
+            return post(h)
+        mock.H.do_GET, mock.H.do_POST = warm_get, warm_post
+        original = mock.hmc_person_api
+        def person(method, path, who, body, raw=b"", q=None):
+            if method not in ["GET", "HEAD"]: writes.append({"method": method, "route": path})
+            return original(method, path, who, body, raw, q)
+        mock.hmc_person_api = person
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    with start(ROOT, out, "three", configure=configure) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"
+        config = plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes())
+        config = helpers["expand_testroot"](config, products)
+        target = list(helpers["xctestrun_targets"](config))[0]
+        target.setdefault("TestingEnvironmentVariables", {})["HM_ADMIN_PORT"] = origin.rsplit(":", 1)[1]
+        target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        path = out / "sign-in.xctestrun"
+        path.write_bytes(plistlib.dumps(config))
+        for command in [["uninstall", device, "com.arzumani.hmobile"], ["install", device, target["UITargetAppPath"]],
+                        ["privacy", device, "revoke", "photos", "com.arzumani.hmobile"]]:
+            subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+        with (out / "test.log").open("w") as log:
+            result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path),
+                "-destination", "platform=iOS Simulator,id=" + device, "-parallel-testing-enabled", "NO",
+                "-collect-test-diagnostics", "never", "-only-testing:HMobilePinchUITests/SignInChecks",
+                "-resultBundlePath", str(out / "sign-in.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        cases = re.findall(r"Test Case '-\[HMobilePinchUITests.SignInChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text())
+        report = {"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+            "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),
+            "appSHA256": hashlib.sha256((products / "Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib").read_bytes()).hexdigest(),
+            "cacheReads": reads, "cases": dict(cases), "adminWrites": writes, "testExitCode": result.returncode}
+        report["passed"] = (not report["dirty"] and result.returncode == 0 and len(cases) == 3
+            and reads == [("alice", "/demo/warm.png")] + [(user, "/demo/" + name + ".png") for user, name in [("alice","warm"), ("alice","delayed"), ("bob","delayed"), ("bob","warm")]] * 3
+            and set(report["cases"]) == {"testCacheIsolation", "testMomentaryMaskTransitions", "testNativeSignInAndRevealRelease"}
+            and all(v == "passed" for v in report["cases"].values()) and not writes)
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report)); return 0 if report["passed"] else 1
+if __name__ == "__main__": raise SystemExit(main())

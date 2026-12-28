@@ -1,0 +1,178 @@
+{
+  "source": "HMTrip public authenticated api/hm/views; pass entity and trip field only. No private items.",
+  "trip_field": {
+    "key": "pass_cards",
+    "type": "ref",
+    "of": "pass",
+    "many": true,
+    "label": {
+      "en": "Boarding passes",
+      "ru": "Посадочные"
+    }
+  },
+  "entity": {
+    "kind": "pass",
+    "title": {
+      "en": "Boarding passes",
+      "ru": "Посадочные"
+    },
+    "icon": "ticket",
+    "list": {
+      "path": "api/hm/passes",
+      "page": "cursor",
+      "filters": [
+        {
+          "key": "trip"
+        }
+      ]
+    },
+    "detail": {
+      "path": "api/hm/passes/{id}"
+    },
+    "fields": [
+      {
+        "key": "title",
+        "type": "text",
+        "role": "title",
+        "label": {
+          "en": "Journey",
+          "ru": "Поездка"
+        }
+      },
+      {
+        "key": "who",
+        "type": "text",
+        "role": "subtitle",
+        "label": {
+          "en": "Passenger",
+          "ru": "Пассажир"
+        }
+      },
+      {
+        "key": "ref",
+        "type": "text",
+        "label": {
+          "en": "Ref",
+          "ru": "Метка"
+        }
+      },
+      {
+        "key": "icon",
+        "type": "text",
+        "label": {
+          "en": "Icon",
+          "ru": "Значок"
+        }
+      },
+      {
+        "key": "symbol",
+        "type": "image",
+        "label": {
+          "en": "Barcode",
+          "ru": "Штрих-код"
+        }
+      },
+      {
+        "key": "format",
+        "type": "text",
+        "label": {
+          "en": "Barcode format",
+          "ru": "Формат кода"
+        }
+      },
+      {
+        "key": "message",
+        "type": "text",
+        "label": {
+          "en": "Barcode note",
+          "ru": "О штрих-коде"
+        }
+      },
+      {
+        "key": "field1_label",
+        "type": "text",
+        "label": {
+          "en": "Field 1 label",
+          "ru": "Поле 1: название"
+        }
+      },
+      {
+        "key": "field1_value",
+        "type": "text",
+        "label": {
+          "en": "Field 1 value",
+          "ru": "Поле 1: значение"
+        }
+      },
+      {
+        "key": "field2_label",
+        "type": "text",
+        "label": {
+          "en": "Field 2 label",
+          "ru": "Поле 2: название"
+        }
+      },
+      {
+        "key": "field2_value",
+        "type": "text",
+        "label": {
+          "en": "Field 2 value",
+          "ru": "Поле 2: значение"
+        }
+      },
+      {
+        "key": "field3_label",
+        "type": "text",
+        "label": {
+          "en": "Field 3 label",
+          "ru": "Поле 3: название"
+        }
+      },
+      {
+        "key": "field3_value",
+        "type": "text",
+        "label": {
+          "en": "Field 3 value",
+          "ru": "Поле 3: значение"
+        }
+      },
+      {
+        "key": "field4_label",
+        "type": "text",
+        "label": {
+          "en": "Field 4 label",
+          "ru": "Поле 4: название"
+        }
+      },
+      {
+        "key": "field4_value",
+        "type": "text",
+        "label": {
+          "en": "Field 4 value",
+          "ru": "Поле 4: значение"
+        }
+      },
+      {
+        "key": "trip",
+        "type": "ref",
+        "of": "trip",
+        "label": {
+          "en": "Trip",
+          "ru": "Поездка"
+        }
+      },
+      {
+        "key": "original",
+        "type": "file",
+        "label": {
+          "en": "Original",
+          "ru": "Оригинал"
+        }
+      }
+    ],
+    "layouts": [
+      "custom:hmtrip.passes",
+      "list"
+    ]
+  }
+}

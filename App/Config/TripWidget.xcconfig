@@ -1,0 +1,6 @@
+#include "Widgets.xcconfig"
+
+PRODUCT_NAME = HMTripWidget
+PRODUCT_BUNDLE_IDENTIFIER = $(HM_BUNDLE_ID).trip-widget
+INFOPLIST_FILE = Config/TripWidget-Info.plist
+SWIFT_ACTIVE_COMPILATION_CONDITIONS = $(inherited) HM_TRIP_WIDGET

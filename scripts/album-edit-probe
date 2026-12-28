@@ -1,0 +1,142 @@
+#!/usr/bin/env python3
+"""Native ordered album editing with invented images and exact replacement writes."""
+import argparse
+import collections
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--runner", type=pathlib.Path, required=True)
+    parser.add_argument("--large", action="store_true")
+    parser.add_argument("--appearance", choices=["light", "dark"], default="light")
+    args = parser.parse_args()
+    out = args.output.resolve()
+    out.mkdir()
+    writes = []; streamWrites = []; media = {}
+    initial = {"title": "Invented weekend", "items": ["hm://demo/photo/p2", "hm://demo/photo/p3"], "chapters": ["1: Saturday"]}
+    state = dict(initial)
+    def configure(mock):
+        mock.DEMO_VIEWS["theme"]["scheme"] = args.appearance
+        # This online fixture does not log its photos for sync; announcing it would show the mock's own.
+        mock.DEMO_CONTRACT.pop("sync", None)
+        entity = mock.DEMO_VIEWS["entities"][0]
+        entity["fields"] += [
+            {"key": "title", "type": "text", "label": {"en": "Title"}},
+            {"key": "items", "type": "ref", "of": "photo", "many": True, "label": {"en": "Photos"}},
+            {"key": "chapters", "type": "text", "many": True, "label": {"en": "Chapters"}}]
+        entity["actions"] = [{"id": "replace", "label": {"en": "Edit photos"}, "method": "PUT", "path": "api/hm/collections/{id}", "form": [
+            {"key": "title", "type": "string", "label": "Title"},
+            {"key": "items", "type": "items", "of": "photo", "label": "Photos"},
+            {"key": "chapters", "type": "lines", "label": "Chapters"}]}]
+        mock.DEMO_CONTENT["photo"] = mock.DEMO_CONTENT["photo"][:4]
+        media["rows"] = mock.DEMO_CONTENT["photo"]
+        album = next(item for item in mock.DEMO_CONTENT["photo"] if item["id"] == "p1")
+        album.update(initial)
+        mock.DEMO_VIEWS["entities"].append({"kind":"collection","title":{"en":"Albums"},"list":{"path":"api/hm/collection-choices","page":"none"},"detail":{"path":"api/hm/collections/{id}"},"fields":[{"key":"title","type":"text","role":"title"}],"layouts":["list"]})
+        original_get = mock.H.do_GET
+        def get(self):
+            if self.path.split("?")[0] == "/demo/api/hm/collection-choices":
+                if not self.identity(): return self.send(401, {"error":"unauthenticated"})
+                return self.send(200, {"items":[{"id":"a1","title":"Stream album"}]})
+            return original_get(self)
+        mock.H.do_GET = get
+        for aid, label in [("album-add","Add to album"),("album-remove","Remove from album"),("album-new","Album from selection")]:
+            field = {"key":"title","type":"string","label":"Title"} if aid == "album-new" else {"key":"album","type":"item","of":"collection","label":"Album"}
+            entity["actions"].append({"id":aid,"label":{"en":label},"method":"POST","path":"api/hm/collections/"+aid,"many":True,"form":[field]})
+        form = entity["actions"][0]["form"]
+        entity["actions"] += [
+            {"id":"create", "label":{"en":"New album"},"method":"POST","path":"api/hm/collections", "form":form},
+            {"id":"rename", "label":{"en":"Rename"},"method":"PATCH","path":"api/hm/collections/{id}","form":[form[0]]},
+            {"id":"delete", "label":{"en":"Delete album"},"method":"DELETE","path":"api/hm/collections/{id}"}]
+        original = mock.H.do_PUT
+        def put(self):
+            if self.path != "/demo/api/hm/collections/p1": return original(self)
+            if not self.identity(): return self.send(401, {"error": "unauthenticated"})
+            body = self.body(); writes.append({"method":"PUT", "values":body})
+            if body != {"title": "Invented weekend", "items": ["p3", "p4"], "chapters": ["1: Saturday"]}:
+                return self.send(400, {"error": "Full ordered replacement required"})
+            state.update(body)
+            album.update(body); album["items"] = ["hm://demo/photo/" + i for i in body["items"]]
+            return self.send(200, album)
+        original_post, original_patch, original_delete = mock.H.do_POST, mock.H.do_PATCH, mock.H.do_DELETE
+        def post(self):
+            if self.path.startswith("/demo/api/hm/collections/album-"):
+                if not self.identity(): return self.send(401, {"error":"unauthenticated"})
+                streamWrites.append({"action":self.path.rsplit("/",1)[1],"values":self.body()})
+                return self.send(204,{})
+            if self.path != "/demo/api/hm/collections": return original_post(self)
+            if not self.identity(): return self.send(401, {"error":"unauthenticated"})
+            body = self.body(); writes.append({"method":"POST", "values":body})
+            if body != {"title":"Invented new album", "items":["p2","p3"], "chapters":["1: Sunday"]}: return self.send(400, {"error":"Wrong creation"})
+            row = dict(body, id="p9", caption=body["title"])
+            row["items"] = ["hm://demo/photo/" + i for i in body["items"]]
+            mock.DEMO_CONTENT["photo"].append(row)
+            return self.send(201, row)
+        def patch(self):
+            if self.path != "/demo/api/hm/collections/p9": return original_patch(self)
+            if not self.identity(): return self.send(401, {"error":"unauthenticated"})
+            body=self.body(); writes.append({"method":"PATCH", "values":body})
+            if body != {"title":"Renamed album"}: return self.send(400, {"error":"Wrong rename"})
+            row=next(i for i in mock.DEMO_CONTENT["photo"] if i["id"]=="p9");row.update(body,caption=body["title"])
+            return self.send(200,row)
+        def delete(self):
+            if self.path != "/demo/api/hm/collections/p9": return original_delete(self)
+            if not self.identity(): return self.send(401, {"error":"unauthenticated"})
+            writes.append({"method":"DELETE"})
+            mock.DEMO_CONTENT["photo"][:]=[i for i in mock.DEMO_CONTENT["photo"] if i["id"]!="p9"]
+            return self.send(204,{})
+        mock.H.do_PUT, mock.H.do_POST, mock.H.do_PATCH, mock.H.do_DELETE = put, post, patch, delete
+
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    with start(ROOT, out, "three", configure=configure) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"
+        config = plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes())
+        config = helpers["expand_testroot"](config, products)
+        target = list(helpers["xctestrun_targets"](config))[0]
+        target.setdefault("TestingEnvironmentVariables", {}).update(HM_PREPARE_PORT=origin.rsplit(":", 1)[1], HM_ALBUM_LARGE="1" if args.large else "0")
+        subprocess.run(["xcrun","simctl","ui",DEVICE,"appearance",args.appearance],check=True)
+        target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        path = out / "prepared.xctestrun"
+        path.write_bytes(plistlib.dumps(config))
+        for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, target["UITargetAppPath"]],
+                        ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+            subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+        with (out / "test.log").open("w") as log:
+            result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path),
+                "-destination", "platform=iOS Simulator,id=" + DEVICE, "-parallel-testing-enabled", "NO",
+                "-collect-test-diagnostics", "never", "-only-testing:HMobilePinchUITests/PreparedFormChecks/testOrderedAlbumForm", "-only-testing:HMobilePinchUITests/PreparedFormChecks/testAlbumStreamActions",
+                "-resultBundlePath", str(out / "prepared.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        cases = re.findall(r"Test Case '-\[HMobilePinchUITests.PreparedFormChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text())
+        installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+        installed_hash = hashlib.sha256((installed / "HMobile.debug.dylib").read_bytes()).hexdigest()
+        report = {"installedAppSHA256": installed_hash, "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+            "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),
+            "appSHA256": hashlib.sha256((products / "Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib").read_bytes()).hexdigest(),
+            "cases": dict(cases), "appearance":args.appearance, "large":args.large, "writes": writes, "streamWrites":streamWrites, "state": state, "remainingIDs": [i["id"] for i in media["rows"]], "testExitCode": result.returncode}
+        report["passed"] = (report["appSHA256"] == installed_hash and result.returncode == 0
+            and dict(cases) == {"testOrderedAlbumForm": "passed", "testAlbumStreamActions":"passed"}
+            and streamWrites == [{"action":"album-add","values":{"ids":["p2"],"album":"a1"}}, {"action":"album-remove","values":{"ids":["p2"],"album":"a1"}}, {"action":"album-new","values":{"ids":["p2"],"title":"Stream selection"}}]
+            and report["remainingIDs"] == ["p1","p2","p3","p4"]
+            and writes == [{"method":"PUT", "values":{"title": "Invented weekend", "items": ["p3", "p4"], "chapters": ["1: Saturday"]}},
+                {"method":"POST", "values":{"title":"Invented new album", "items":["p2","p3"], "chapters":["1: Sunday"]}},
+                {"method":"PATCH", "values":{"title":"Renamed album"}}, {"method":"DELETE"}])
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report))
+        return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

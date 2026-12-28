@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The app: the two groups of Shared.entitlements, kept the same there, and push, which an
+     extension must not claim. An archive exported for TestFlight is signed for production push by
+     Xcode; the app reads which one its build got (PushEnvironment). -->
+<plist version="1.0">
+<dict>
+	<key>aps-environment</key>
+	<string>development</string>
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(HM_BUNDLE_ID)</string>
+	</array>
+	<key>keychain-access-groups</key>
+	<array>
+		<string>$(AppIdentifierPrefix)$(HM_BUNDLE_ID)</string>
+	</array>
+</dict>
+</plist>

@@ -1,0 +1,163 @@
+{
+  "person_fields": [
+    {
+      "key": "sex",
+      "type": "enum",
+      "choices": [
+        "M",
+        "F",
+        "U"
+      ],
+      "label": {
+        "en": "Sex",
+        "ru": "Пол"
+      }
+    },
+    {
+      "key": "given",
+      "type": "text",
+      "label": {
+        "en": "Given name",
+        "ru": "Имя"
+      }
+    },
+    {
+      "key": "surname",
+      "type": "text",
+      "label": {
+        "en": "Surname",
+        "ru": "Фамилия"
+      }
+    },
+    {
+      "key": "birth",
+      "type": "text",
+      "label": {
+        "en": "Birth (as written)",
+        "ru": "Рождение (как записано)"
+      }
+    },
+    {
+      "key": "death",
+      "type": "text",
+      "label": {
+        "en": "Death (as written)",
+        "ru": "Смерть (как записано)"
+      }
+    },
+    {
+      "key": "note",
+      "type": "text",
+      "label": {
+        "en": "Note",
+        "ru": "Заметка"
+      }
+    },
+    {
+      "key": "parents",
+      "type": "ref",
+      "of": "person",
+      "many": true,
+      "label": {
+        "en": "Parents",
+        "ru": "Родители"
+      }
+    },
+    {
+      "key": "children",
+      "type": "ref",
+      "of": "person",
+      "many": true,
+      "label": {
+        "en": "Children",
+        "ru": "Дети"
+      }
+    }
+  ],
+  "person_actions": [
+    {
+      "id": "edit",
+      "label": {
+        "en": "Edit",
+        "ru": "Изменить"
+      },
+      "method": "PATCH",
+      "path": "api/hm/people/{id}",
+      "form": [
+        {
+          "key": "given",
+          "type": "string",
+          "label": "Given name"
+        },
+        {
+          "key": "surname",
+          "type": "string",
+          "label": "Surname"
+        },
+        {
+          "key": "sex",
+          "type": "enum",
+          "choices": [
+            "M",
+            "F",
+            "U"
+          ],
+          "label": "Sex"
+        },
+        {
+          "key": "birth",
+          "type": "string",
+          "label": "Birth",
+          "help": "As written: 1871, 03.1871 or 12.03.1871; other words are kept, undated"
+        },
+        {
+          "key": "death",
+          "type": "string",
+          "label": "Death"
+        },
+        {
+          "key": "note",
+          "type": "string",
+          "label": "Note"
+        }
+      ]
+    },
+    {
+      "id": "new",
+      "label": {
+        "en": "Add a person",
+        "ru": "Добавить человека"
+      },
+      "method": "POST",
+      "path": "api/hm/people",
+      "form": [
+        {
+          "key": "given",
+          "type": "string",
+          "label": "Given name"
+        },
+        {
+          "key": "surname",
+          "type": "string",
+          "label": "Surname"
+        },
+        {
+          "key": "sex",
+          "type": "enum",
+          "choices": [
+            "M",
+            "F",
+            "U"
+          ],
+          "label": "Sex"
+        },
+        {
+          "key": "birth",
+          "type": "string",
+          "label": "Birth",
+          "help": "As written: 1871, 03.1871 or 12.03.1871; other words are kept, undated"
+        }
+      ]
+    }
+  ]
+}

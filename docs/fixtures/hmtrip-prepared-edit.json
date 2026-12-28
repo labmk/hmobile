@@ -1,0 +1,32 @@
+{
+  "id": "edit-wish",
+  "label": {
+    "en": "Edit",
+    "ru": "Изменить"
+  },
+  "method": "PATCH",
+  "path": "api/hm/records/{id}/wish",
+  "when": {
+    "type": [
+      "wish"
+    ]
+  },
+  "prepare": "api/hm/records/{id}/proposal",
+  "form": [
+    {
+      "key": "place",
+      "type": "string",
+      "label": "Place"
+    },
+    {
+      "key": "address",
+      "type": "string",
+      "label": "Address"
+    },
+    {
+      "key": "remark",
+      "type": "string",
+      "label": "Remark"
+    }
+  ]
+}

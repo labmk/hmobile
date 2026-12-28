@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Native proposal review acceptance, with invented images and counted writes only."""
+import argparse
+import collections
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--runner", type=pathlib.Path, required=True)
+    parser.add_argument("--only-ordinary", action="store_true", help="Run only the ordinary-form regression; report partial coverage")
+    args = parser.parse_args()
+    out = args.output.resolve()
+    out.mkdir()
+    prepares, writes = collections.Counter(), []
+    items = {}
+    long_existing = 'Written by a person. A red square sits on a white background. The full description remains readable while reviewing the proposed wording, without scrolling sideways or losing the ending.'
+    long_proposal = 'A simple red square on a white background. This deliberately long proposal must remain fully readable after choosing Use proposal, including this final sentence about its clean edges.'
+
+    def configure(mock):
+        entity = mock.DEMO_VIEWS["entities"][0]
+        entity["fields"].append({"key": "description", "type": "text", "label": {"en": "Description"}})
+        entity["actions"] = [{"id": "describe", "label": {"en": "Describe"}, "method": "PATCH",
+            "path": "api/v1/photos/{id}", "prepare": "api/v1/photos/{id}/describe",
+            "form": [{"key": "description", "type": "string", "label": "Description"}]},
+            {"id": "edit", "label": {"en": "Edit ordinary"}, "method": "PATCH", "path": "api/v1/photos/{id}",
+             "form": [{"key": "description", "type": "string", "label": "Description"},
+                      {"key": "untouched", "type": "bool", "label": "Untouched"}]}]
+        entity["fields"].append({"key": "untouched", "type": "bool", "label": {"en": "Untouched"}})
+        mock.DEMO_CONTENT["photo"] = mock.DEMO_CONTENT["photo"][:8]
+        # This online fixture does not log its photos for sync; announcing it would show the mock's own five.
+        mock.DEMO_CONTRACT.pop("sync", None)
+        for item in mock.DEMO_CONTENT["photo"]:
+            item["description"] = "Written by a person" if item["id"] in {"p2", "p4", "p5"} else ""
+            item["untouched"] = True
+            if item["id"] == "p8": item["description"] = "Ordinary text"
+            if item["id"] == "p2": item["description"] = long_existing
+            items[item["id"]] = item
+        original_post, original_patch = mock.H.do_POST, mock.H.do_PATCH
+
+        def post(self):
+            match = re.fullmatch(r"/demo/api/v1/photos/(p[1-7])/describe", self.path)
+            if not match:
+                return original_post(self)
+            if not self.identity():
+                return self.send(401, {"error": "unauthenticated"})
+            iid = match[1]
+            assert self.body() == {}
+            prepares[iid] += 1
+            if iid == "p7" or (iid == "p6" and prepares[iid] == 1):
+                return self.send(503, {"error": "Synthetic model unavailable"})
+            if iid == "p5":
+                time.sleep(8)
+            proposal = long_proposal if iid == "p2" else "Proposal " + iid
+            return self.send(200, {"values": {"description": items[iid]["description"] or proposal},
+                                   "proposals": {"description": proposal}})
+
+        def patch(self):
+            match = re.fullmatch(r"/demo/api/v1/photos/(p[1-8])", self.path)
+            if not match:
+                return original_patch(self)
+            if not self.identity():
+                return self.send(401, {"error": "unauthenticated"})
+            body = self.body()
+            assert set(body) == {"description"} and isinstance(body["description"], str)
+            iid = match[1]
+            writes.append({"id": iid, "values": body})
+            items[iid].update(body)
+            return self.send(200, items[iid])
+        mock.H.do_POST, mock.H.do_PATCH = post, patch
+
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    with start(ROOT, out, "three", configure=configure) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"
+        config = plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes())
+        config = helpers["expand_testroot"](config, products)
+        target = list(helpers["xctestrun_targets"](config))[0]
+        target.setdefault("TestingEnvironmentVariables", {})["HM_PREPARE_PORT"] = origin.rsplit(":", 1)[1]
+        target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        path = out / "prepared.xctestrun"
+        path.write_bytes(plistlib.dumps(config))
+        for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, target["UITargetAppPath"]],
+                        ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+            subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+        with (out / "test.log").open("w") as log:
+            result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path),
+                "-destination", "platform=iOS Simulator,id=" + DEVICE, "-parallel-testing-enabled", "NO",
+                "-collect-test-diagnostics", "never", "-skip-testing:HMobilePinchUITests/PreparedFormChecks/testOrderedAlbumForm", "-skip-testing:HMobilePinchUITests/PreparedFormChecks/testAlbumStreamActions", "-only-testing:HMobilePinchUITests/PreparedFormChecks" +
+                ("/testOrdinaryFormOnlySendsChangedKeys" if args.only_ordinary else ""),
+                "-resultBundlePath", str(out / "prepared.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        cases = re.findall(r"Test Case '-\[HMobilePinchUITests.PreparedFormChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text())
+        expected_cases = {"testInitialProposalSavesWithoutRetyping", "testExistingTextNeedsExplicitUseProposal",
+            "testEditedProposalSavesChosenText", "testCancelLoadedForm", "testCancelDuringLoading",
+            "testPreparationRetryThenCancel", "testUnavailableModelNeverSaves", "testOrdinaryFormOnlySendsChangedKeys"}
+        expected_writes = {"p1": "Proposal p1", "p2": long_proposal, "p3": "Proposal p3 revised", "p8": "Ordinary text changed"}
+        if args.only_ordinary:
+            expected_cases, expected_writes = {"testOrdinaryFormOnlySendsChangedKeys"}, {"p8": "Ordinary text changed"}
+        actual_writes = {w["id"]: w["values"]["description"] for w in writes}
+        unchanged = all(items[i]["description"] == ("Written by a person" if i in {"p4", "p5"} else "")
+                        for i in ["p4", "p5", "p6", "p7"])
+        installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+        installed_hash = hashlib.sha256((installed / "HMobile.debug.dylib").read_bytes()).hexdigest()
+        report = {"installedAppSHA256": installed_hash, "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+            "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),
+            "appSHA256": hashlib.sha256((products / "Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib").read_bytes()).hexdigest(),
+            "cases": dict(cases), "coverage": "ordinary only" if args.only_ordinary else "full",
+            "preparations": dict(prepares), "writes": writes,
+            "cancelledAndFailedItemsUnchanged": unchanged, "testExitCode": result.returncode}
+        report["passed"] = (report["appSHA256"] == installed_hash and result.returncode == 0 and len(cases) == len(expected_cases)
+            and set(report["cases"]) == expected_cases and all(v == "passed" for v in report["cases"].values())
+            and actual_writes == expected_writes and len(writes) == len(expected_writes) and unchanged
+            and prepares["p6"] == (0 if args.only_ordinary else 2) and prepares["p7"] == (0 if args.only_ordinary else 2))
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report))
+        return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

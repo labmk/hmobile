@@ -1,0 +1,15 @@
+{
+  "repository": "labmk/hmtree",
+  "path": "web/src/layout.ts",
+  "blob": "cc696588501b6bbfbbebcf03a52d4a38c23e8243",
+  "elk": "0.9.3",
+  "typescript": "5.7.2",
+  "integrity": "sha512-f/ZeWvW/BCXbhGEf1Ujp29EASo/lk1FDnETgNKwJrsVvGZhUWCZyg3xLJjAsxfOmt8KjswHmI5EwCQcPMpOYhQ==",
+  "elk_bundle_sha256": "b0745abd7f23cd91690a1587e377edbe19fd7233c783300290936720546216d4",
+  "generated_sha256": "e1b9af31d3bd1b39510f8e7c4b795215dcdc8b971bacc1a89f12e04a4243935f",
+  "source_sha256": "7b561d6425a72ff95caf95747270cce008284b35dae08781a966afd84f46d64e",
+  "source_transform": "Comments removed; upstream copyright and license notice retained.",
+  "default_scale": 1.14,
+  "default_scale_source": "web/src/App.tsx SCALES[0]",
+  "default_scale_source_blob": "9fa021ae6d63745358bd28476b0c22064380fdcd"
+}

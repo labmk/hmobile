@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Native safe-read recovery against invented outages with independent request capture."""
+import argparse, hashlib, json, pathlib, plistlib, re, runpy, socket, subprocess, threading, time
+from urllib.parse import urlsplit, parse_qs
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = 'EFCF49F6-4A74-422E-B934-E97F234238B9'
+def main():
+    p=argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--runner',type=pathlib.Path,required=True); p.add_argument('--output',type=pathlib.Path,required=True)
+    p.add_argument('--large',action='store_true'); p.add_argument('--home-only',action='store_true'); args=p.parse_args()
+    out=args.output.resolve(); out.mkdir(); state={}; scenarios=[]; writes=[]; lock=threading.Lock(); home_gate=threading.Event()
+    def configure(mock):
+        original_get=mock.H.do_GET
+        original_send=mock.H.send
+        def send(h,status,*args,**kwargs):
+            if urlsplit(h.path).path=='/_hmc/api/apps':
+                with lock:state['homeAnswers'].append({'status':status,'time':time.monotonic()})
+            return original_send(h,status,*args,**kwargs)
+        mock.H.send=send
+        def get(h):
+            path=urlsplit(h.path).path; query=parse_qs(urlsplit(h.path).query)
+            if path.startswith('/__read/'):
+                action=path.rsplit('/',1)[-1]
+                with lock:
+                    if action=='reset':
+                        home_gate.set()
+                        if state: scenarios.append(dict(state))
+                        state.clear(); state.update(mode=query['mode'][0],homeReads=0,viewsReads=0,events=[],homeAnswers=[],released=False,homeFailure=False,slowHome=False,holdHome=False)
+                    elif action=='release': state['released']=True;state['homeFailure']=False;state['slowHome']=False;state['holdHome']=False;home_gate.set()
+                    elif action=='home-failure':state['homeFailure']=True
+                    elif action=='slow-home':state['slowHome']=True
+                    elif action=='hold-home':state['holdHome']=True;home_gate.clear()
+                    answer=dict(state)
+                return h.send(200,answer)
+            key='homeReads' if path=='/_hmc/api/apps' else 'viewsReads' if path=='/demo/' + mock.DEMO_CONTRACT['views'] else None
+            if key:
+                with lock:
+                    state[key]+=1; n=state[key]; mode=state['mode']; released=state['released']; failure=state['homeFailure']; slow=state['slowHome']; held=state['holdHome']
+                    state['events'].append(dict(path=path,time=time.monotonic(),attempt=n))
+                if key=='homeReads' and mode=='refresh':
+                    if held:home_gate.wait(30)
+                    if slow:time.sleep(2)
+                    if failure:return h.send(500,{'error':'Invented failed Home read'})
+                if key=='homeReads' and mode=='home' and (n<=2 or not released): return h.send(503,{'error':'Invented restarting HMC'})
+                if key=='viewsReads':
+                    if mode=='mounted' and not released: return h.send(503,{'error':'Invented restarting mounted app'})
+                    if mode=='reset':
+                        if n<=2: return h.send([502,504][n-1],{'error':'Invented restarting app'})
+                        if n==3:
+                            h.connection.shutdown(socket.SHUT_RDWR); h.connection.close(); return
+            return original_get(h)
+        mock.H.do_GET=get
+        for method in ['do_POST','do_PATCH','do_PUT','do_DELETE']:
+            original=getattr(mock.H,method)
+            def record(h,method=method,original=original):
+                if h.path not in ['/_hmc/api/login','/_hmc/api/refresh','/_hmc/api/logout']: writes.append(dict(method=method[3:],path=h.path))
+                return original(h)
+            setattr(mock.H,method,record)
+    start=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))['start']; helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'))
+    with start(ROOT,out,'three',configure=configure) as (origin,_):
+        products=args.runner.resolve()/'Build/Products'; config=plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()); config=helpers['expand_testroot'](config,products)
+        target=list(helpers['xctestrun_targets'](config))[0]
+        target.setdefault('TestingEnvironmentVariables',{}).update(HM_READ_PORT=origin.rsplit(':',1)[1],HM_READ_LARGE='1' if args.large else '0')
+        target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app'); path=out/'read.xctestrun'; path.write_bytes(plistlib.dumps(config))
+        saved=subprocess.check_output(['xcrun','simctl','ui',DEVICE,'appearance'],text=True).strip().lower()
+        subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance','dark' if args.large else 'light'],check=True)
+        try:
+            for cmd in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:
+                subprocess.run(['xcrun','simctl']+cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=cmd[0]!='uninstall')
+            with (out/'test.log').open('w') as log:
+                result=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never',*(['-only-testing:HMobilePinchUITests/ReadRecoveryChecks/'+case for case in ['testHealthyPullRefreshAndFailureRecoveryWithoutRelaunch','testPullSurvivesForegroundTaskCancellation']] if args.home_only else ['-only-testing:HMobilePinchUITests/ReadRecoveryChecks']),'-resultBundlePath',str(out/'read.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+        finally: subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',saved],check=True)
+        scenarios.append(dict(state)); cases=dict(re.findall(r"Test Case '-\[HMobilePinchUITests.ReadRecoveryChecks (\w+)\]' (passed|failed)",(out/'test.log').read_text()))
+        spaced=True
+        for s in scenarios:
+            if s['mode'] not in ['home','mounted','reset']:continue
+            events=[e for e in s['events'] if e['path']==('/_hmc/api/apps' if s['mode']=='home' else '/demo/api/v1/views')]
+            spaced &= len(events)>=2 and events[1]['time']-events[0]['time']>=0.8
+        report=dict(revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT).strip()),appSHA256=hashlib.sha256((products/'Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib').read_bytes()).hexdigest(),cases=cases,scenarios=scenarios,writes=writes,backoff=spaced,exitCode=result.returncode)
+        report['homeOnly']=args.home_only
+        refresh=[s for s in scenarios if s['mode']=='refresh']
+        report['homeReadsVerified']=len(refresh)==2 and all(s['homeReads']>=2 for s in refresh) and any(any(a['status']==500 for a in s['homeAnswers']) for s in refresh) and all(any(a['status']==200 for a in s['homeAnswers']) for s in refresh)
+        report['passed']=not report['dirty'] and result.returncode==0 and report['homeReadsVerified'] and len(cases)==(2 if args.home_only else 5) and all(v=='passed' for v in cases.values()) and not writes and spaced
+        (out/'report.json').write_text(json.dumps(report,indent=2)+'\n'); print(json.dumps(report)); return 0 if report['passed'] else 1
+if __name__=='__main__': raise SystemExit(main())

@@ -1,0 +1,39 @@
+#!/bin/sh
+# scripts/ci-check — what the forge CI can check on Linux, with no hmkit and no Xcode.
+#
+# hmobile's full gate is scripts/test on the Mac (Swift, the pinned mock-hmc). The forge CI cannot
+# build iOS and cannot read hmkit, so it checks what needs neither, and every PR gets a real
+# status (PR 281 had zero CI results, and green CI is the merge rule):
+#
+# 1. VERSION moved against main (vendored hmkit version-check).
+# 2. Every contract/<x.y>/PIN reads "hmkit <version> <40-hex sha>".
+# 3. The schema the SDK bundles is the newest pinned contract's, byte for byte.
+# 4. No settings page of HMC is rebuilt in the app (scripts/web-settings-check).
+# 5. Every text of the app exists in German and Russian (scripts/language-check).
+#
+# Whether the vendored contract matches hmkit at its sha stays with scripts/test.
+set -eu
+cd "$(dirname "$0")/.."
+base=${1:-main}
+
+# version-check reads a missing base as "VERSION was nothing" and passes; a shallow or partial fetch
+# must fail instead.
+git rev-parse -q --verify "$base^{commit}" >/dev/null || { echo "no $base to compare against" >&2; exit 1; }
+
+vendor/hmkit/tools/version-check . "$base"
+
+bad=0
+for pin in contract/*/PIN; do
+  set -- $(cat "$pin")
+  if [ "$#" -ne 3 ] || [ "$1" != hmkit ] || ! echo "$3" | grep -qE '^[0-9a-f]{40}$'; then
+    echo "$pin does not read 'hmkit <version> <sha>'" >&2; bad=1
+  fi
+done
+[ "$bad" = 0 ] || exit 1
+
+dir=$(ls -d contract/*/PIN | sort -t/ -k2 -V | tail -1 | xargs dirname)
+cmp -s "$dir/hm-app.schema.json" Sources/HMSDK/Resources/hm-app.schema.json \
+  || { echo "bundled schema differs from $dir/hm-app.schema.json" >&2; exit 1; }
+echo "contract pins well-formed; bundled schema is $(basename "$dir")'s"
+scripts/web-settings-check
+scripts/language-check

@@ -1,0 +1,118 @@
+{
+  "trip_action": {
+    "id": "book-transport",
+    "label": {
+      "en": "Add a journey",
+      "ru": "Добавить поездку"
+    },
+    "method": "POST",
+    "path": "api/hm/trips/{id}/records/transport",
+    "form": [
+      {
+        "key": "mode",
+        "type": "string",
+        "label": "Mode"
+      },
+      {
+        "key": "number",
+        "type": "string",
+        "label": "Number"
+      },
+      {
+        "key": "from",
+        "type": "string",
+        "label": "From"
+      },
+      {
+        "key": "to",
+        "type": "string",
+        "label": "To"
+      },
+      {
+        "key": "starts",
+        "type": "datetime",
+        "label": "Start"
+      },
+      {
+        "key": "ends",
+        "type": "datetime",
+        "label": "End"
+      },
+      {
+        "key": "coach",
+        "type": "string",
+        "label": "Coach"
+      },
+      {
+        "key": "confirmation",
+        "type": "string",
+        "label": "Confirmation"
+      },
+      {
+        "key": "luggage",
+        "type": "string",
+        "label": "Luggage"
+      },
+      {
+        "key": "price",
+        "type": "string",
+        "label": "Price"
+      },
+      {
+        "key": "remark",
+        "type": "string",
+        "label": "Remark"
+      }
+    ]
+  },
+  "record_fields": [
+    {
+      "key": "mode",
+      "type": "text",
+      "label": {
+        "en": "By",
+        "ru": "Транспорт"
+      }
+    },
+    {
+      "key": "from",
+      "type": "text",
+      "label": {
+        "en": "From",
+        "ru": "Откуда"
+      }
+    },
+    {
+      "key": "to",
+      "type": "text",
+      "label": {
+        "en": "To",
+        "ru": "Куда"
+      }
+    },
+    {
+      "key": "starts",
+      "type": "datetime",
+      "label": {
+        "en": "Starts",
+        "ru": "Начало"
+      }
+    },
+    {
+      "key": "ends",
+      "type": "datetime",
+      "label": {
+        "en": "Ends",
+        "ru": "Конец"
+      }
+    },
+    {
+      "key": "number",
+      "type": "text",
+      "label": {
+        "en": "Number",
+        "ru": "Рейс"
+      }
+    }
+  ]
+}

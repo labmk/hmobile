@@ -1,0 +1,539 @@
+{
+  "kind": "trip",
+  "title": {
+    "en": "Trips",
+    "ru": "\u041f\u043e\u0435\u0437\u0434\u043a\u0438"
+  },
+  "icon": "trip",
+  "list": {
+    "path": "api/hm/trips",
+    "page": "none",
+    "search": true
+  },
+  "detail": {
+    "path": "api/hm/trips/{id}"
+  },
+  "fields": [
+    {
+      "key": "name",
+      "type": "text",
+      "role": "title",
+      "label": {
+        "en": "Name",
+        "ru": "\u041d\u0430\u0437\u0432\u0430\u043d\u0438\u0435"
+      }
+    },
+    {
+      "key": "when",
+      "type": "text",
+      "role": "subtitle",
+      "label": {
+        "en": "Dates",
+        "ru": "\u0414\u0430\u0442\u044b"
+      }
+    },
+    {
+      "key": "start",
+      "type": "date",
+      "role": "date",
+      "label": {
+        "en": "From",
+        "ru": "\u0421"
+      }
+    },
+    {
+      "key": "end",
+      "type": "date",
+      "label": {
+        "en": "To",
+        "ru": "\u041f\u043e"
+      }
+    },
+    {
+      "key": "records",
+      "type": "number",
+      "label": {
+        "en": "Records",
+        "ru": "\u0417\u0430\u043f\u0438\u0441\u0438"
+      }
+    },
+    {
+      "key": "archived",
+      "type": "bool",
+      "label": {
+        "en": "Archived",
+        "ru": "\u0412 \u0430\u0440\u0445\u0438\u0432\u0435"
+      }
+    },
+    {
+      "key": "documents",
+      "type": "ref",
+      "of": "document",
+      "many": true,
+      "label": {
+        "en": "Documents",
+        "ru": "\u0414\u043e\u043a\u0443\u043c\u0435\u043d\u0442\u044b"
+      }
+    },
+    {
+      "key": "itinerary",
+      "type": "ref",
+      "of": "record",
+      "many": true,
+      "label": {
+        "en": "Itinerary",
+        "ru": "\u041c\u0430\u0440\u0448\u0440\u0443\u0442"
+      }
+    },
+    {
+      "key": "gaps",
+      "type": "ref",
+      "of": "gap",
+      "many": true,
+      "label": {
+        "en": "Needs attention",
+        "ru": "\u0422\u0440\u0435\u0431\u0443\u0435\u0442 \u0432\u043d\u0438\u043c\u0430\u043d\u0438\u044f"
+      }
+    },
+    {
+      "key": "notes",
+      "type": "ref",
+      "of": "note",
+      "many": true,
+      "label": {
+        "en": "Notes",
+        "ru": "\u0417\u0430\u043c\u0435\u0442\u043a\u0438"
+      }
+    },
+    {
+      "key": "kit",
+      "type": "file",
+      "label": {
+        "en": "PDF kit",
+        "ru": "PDF-\u043a\u043e\u043c\u043f\u043b\u0435\u043a\u0442"
+      }
+    },
+    {
+      "key": "calendar",
+      "type": "file",
+      "label": {
+        "en": "Calendar",
+        "ru": "\u041a\u0430\u043b\u0435\u043d\u0434\u0430\u0440\u044c"
+      }
+    },
+    {
+      "key": "map",
+      "type": "image",
+      "label": {
+        "en": "Map",
+        "ru": "\u041a\u0430\u0440\u0442\u0430"
+      }
+    },
+    {
+      "key": "passes",
+      "type": "file",
+      "many": true,
+      "label": {
+        "en": "Wallet passes",
+        "ru": "\u041f\u043e\u0441\u0430\u0434\u043e\u0447\u043d\u044b\u0435 \u0432 Wallet"
+      }
+    },
+    {
+      "key": "pass_cards",
+      "type": "ref",
+      "of": "pass",
+      "many": true,
+      "label": {
+        "en": "Boarding passes",
+        "ru": "\u041f\u043e\u0441\u0430\u0434\u043e\u0447\u043d\u044b\u0435"
+      }
+    },
+    {
+      "key": "offline",
+      "type": "file",
+      "many": true,
+      "label": {
+        "en": "For offline",
+        "ru": "\u0414\u043b\u044f \u043e\u0444\u043b\u0430\u0439\u043d\u0430"
+      }
+    }
+  ],
+  "layouts": [
+    "custom:hmtrip.itinerary",
+    "list",
+    "timeline"
+  ],
+  "actions": [
+    {
+      "id": "start",
+      "label": {
+        "en": "Start a trip",
+        "ru": "\u041d\u043e\u0432\u0430\u044f \u043f\u043e\u0435\u0437\u0434\u043a\u0430"
+      },
+      "method": "POST",
+      "path": "api/hm/trips",
+      "form": [
+        {
+          "key": "name",
+          "type": "string",
+          "label": "Name",
+          "help": "Unique; empty names it after the month"
+        }
+      ]
+    },
+    {
+      "id": "edit",
+      "label": {
+        "en": "Edit",
+        "ru": "\u0418\u0437\u043c\u0435\u043d\u0438\u0442\u044c"
+      },
+      "method": "PATCH",
+      "path": "api/hm/trips/{id}",
+      "form": [
+        {
+          "key": "name",
+          "type": "string",
+          "label": "Name",
+          "help": "Unique: the next import files by name"
+        },
+        {
+          "key": "archived",
+          "type": "bool",
+          "label": "Archived"
+        }
+      ]
+    },
+    {
+      "id": "note",
+      "label": {
+        "en": "Add a note",
+        "ru": "\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0437\u0430\u043c\u0435\u0442\u043a\u0443"
+      },
+      "method": "POST",
+      "path": "api/hm/trips/{id}/notes",
+      "form": [
+        {
+          "key": "body",
+          "type": "string",
+          "label": "Note"
+        }
+      ]
+    },
+    {
+      "id": "book-transport",
+      "label": {
+        "en": "Add a journey",
+        "ru": "\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u043f\u043e\u0435\u0437\u0434\u043a\u0443"
+      },
+      "method": "POST",
+      "path": "api/hm/trips/{id}/records/transport",
+      "form": [
+        {
+          "key": "mode",
+          "type": "string",
+          "label": "Mode"
+        },
+        {
+          "key": "number",
+          "type": "string",
+          "label": "Number"
+        },
+        {
+          "key": "from",
+          "type": "string",
+          "label": "From"
+        },
+        {
+          "key": "to",
+          "type": "string",
+          "label": "To"
+        },
+        {
+          "key": "starts",
+          "type": "datetime",
+          "label": "Start"
+        },
+        {
+          "key": "ends",
+          "type": "datetime",
+          "label": "End"
+        },
+        {
+          "key": "coach",
+          "type": "string",
+          "label": "Coach"
+        },
+        {
+          "key": "confirmation",
+          "type": "string",
+          "label": "Confirmation"
+        },
+        {
+          "key": "luggage",
+          "type": "string",
+          "label": "Luggage"
+        },
+        {
+          "key": "price",
+          "type": "string",
+          "label": "Price"
+        },
+        {
+          "key": "remark",
+          "type": "string",
+          "label": "Remark"
+        }
+      ]
+    },
+    {
+      "id": "book-lodging",
+      "label": {
+        "en": "Add a stay",
+        "ru": "\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0436\u0438\u043b\u044c\u0451"
+      },
+      "method": "POST",
+      "path": "api/hm/trips/{id}/records/lodging",
+      "form": [
+        {
+          "key": "place",
+          "type": "string",
+          "label": "Place"
+        },
+        {
+          "key": "address",
+          "type": "string",
+          "label": "Address"
+        },
+        {
+          "key": "starts",
+          "type": "datetime",
+          "label": "Start"
+        },
+        {
+          "key": "ends",
+          "type": "datetime",
+          "label": "End"
+        },
+        {
+          "key": "confirmation",
+          "type": "string",
+          "label": "Confirmation"
+        },
+        {
+          "key": "access_code",
+          "type": "string",
+          "label": "Access code"
+        },
+        {
+          "key": "phone",
+          "type": "string",
+          "label": "Phone"
+        },
+        {
+          "key": "guests",
+          "type": "string",
+          "label": "Guests"
+        },
+        {
+          "key": "price",
+          "type": "string",
+          "label": "Price"
+        },
+        {
+          "key": "air_conditioning",
+          "type": "string",
+          "label": "Air conditioning"
+        },
+        {
+          "key": "washing_machine",
+          "type": "string",
+          "label": "Washing machine"
+        },
+        {
+          "key": "kitchen",
+          "type": "string",
+          "label": "Kitchen"
+        },
+        {
+          "key": "wifi",
+          "type": "string",
+          "label": "Wifi"
+        },
+        {
+          "key": "remark",
+          "type": "string",
+          "label": "Remark"
+        }
+      ]
+    },
+    {
+      "id": "book-activity",
+      "label": {
+        "en": "Add an activity",
+        "ru": "\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0441\u043e\u0431\u044b\u0442\u0438\u0435"
+      },
+      "method": "POST",
+      "path": "api/hm/trips/{id}/records/activity",
+      "form": [
+        {
+          "key": "place",
+          "type": "string",
+          "label": "Place"
+        },
+        {
+          "key": "address",
+          "type": "string",
+          "label": "Address"
+        },
+        {
+          "key": "starts",
+          "type": "datetime",
+          "label": "Start"
+        },
+        {
+          "key": "ends",
+          "type": "datetime",
+          "label": "End"
+        },
+        {
+          "key": "confirmation",
+          "type": "string",
+          "label": "Confirmation"
+        },
+        {
+          "key": "phone",
+          "type": "string",
+          "label": "Phone"
+        },
+        {
+          "key": "price",
+          "type": "string",
+          "label": "Price"
+        },
+        {
+          "key": "remark",
+          "type": "string",
+          "label": "Remark"
+        }
+      ]
+    },
+    {
+      "id": "book-wish",
+      "label": {
+        "en": "Add a wish",
+        "ru": "\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0436\u0435\u043b\u0430\u043d\u0438\u0435"
+      },
+      "method": "POST",
+      "path": "api/hm/trips/{id}/records/wish",
+      "form": [
+        {
+          "key": "place",
+          "type": "string",
+          "label": "Place"
+        },
+        {
+          "key": "address",
+          "type": "string",
+          "label": "Address"
+        },
+        {
+          "key": "remark",
+          "type": "string",
+          "label": "Remark"
+        }
+      ]
+    },
+    {
+      "id": "book-docref",
+      "label": {
+        "en": "Add a document",
+        "ru": "\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442"
+      },
+      "method": "POST",
+      "path": "api/hm/trips/{id}/records/docref",
+      "form": [
+        {
+          "key": "doc_kind",
+          "type": "string",
+          "label": "Doc kind"
+        },
+        {
+          "key": "doc_number",
+          "type": "string",
+          "label": "Doc number"
+        },
+        {
+          "key": "doc_holder",
+          "type": "string",
+          "label": "Doc holder"
+        },
+        {
+          "key": "doc_valid_from",
+          "type": "string",
+          "label": "Doc valid from"
+        },
+        {
+          "key": "doc_valid_until",
+          "type": "string",
+          "label": "Doc valid until"
+        },
+        {
+          "key": "remark",
+          "type": "string",
+          "label": "Remark"
+        }
+      ]
+    },
+    {
+      "id": "documents",
+      "label": {
+        "en": "Add documents",
+        "ru": "\u0414\u043e\u0431\u0430\u0432\u0438\u0442\u044c \u0434\u043e\u043a\u0443\u043c\u0435\u043d\u0442\u044b"
+      },
+      "method": "POST",
+      "path": "api/hm/trips/{id}/documents",
+      "form": [
+        {
+          "key": "files",
+          "type": "file",
+          "label": "Files",
+          "accepts": [
+            "application/pdf",
+            "image/*",
+            "application/vnd.apple.pkpass"
+          ],
+          "max_bytes": 94371840,
+          "many": true
+        }
+      ]
+    },
+    {
+      "id": "ai",
+      "label": {
+        "en": "Tell the AI",
+        "ru": "\u0420\u0430\u0441\u0441\u043a\u0430\u0437\u0430\u0442\u044c \u0418\u0418"
+      },
+      "method": "POST",
+      "path": "api/hm/trips/{id}/ai",
+      "form": [
+        {
+          "key": "text",
+          "type": "string",
+          "label": "What and when",
+          "help": "Saved as a note now; the model reads it for bookings"
+        },
+        {
+          "key": "file",
+          "type": "file",
+          "label": "File",
+          "accepts": [
+            "application/pdf",
+            "image/*",
+            "application/vnd.apple.pkpass"
+          ],
+          "max_bytes": 94371840
+        }
+      ]
+    }
+  ]
+}

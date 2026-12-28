@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Verify the scan quick action, PDF upload and Undo against the contract-pinned mock."""
+import argparse
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", type=pathlib.Path, required=True)
+    parser.add_argument("--device", required=True, help="Booted synthetic iPhone Simulator ID")
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--parts", action="store_true")
+    args = parser.parse_args()
+    out = args.output.resolve()
+    out.mkdir()
+    deliveries, undos, requests, receipt_reads = [], [], [], []
+    pdf = out / "received.pdf"
+
+    def configure(mock):
+        ingest = mock.DEMO_CONTRACT["ingest"]
+        ingest["scan"] = {"label": "Scan a note", "hint": "note"}
+        if "application/pdf" not in ingest["accepts"]:
+            ingest["accepts"].append("application/pdf")
+        if "note" not in ingest.get("hints", []):
+            ingest.setdefault("hints", []).append("note")
+        if args.parts:
+            mock.TEST["part_bytes"] = 1024
+
+        base_apps = mock.hmc_apps
+
+        def apps(sub):
+            return base_apps(sub) + [
+                {"app": "photos", "name": "Invented Photos", "version": "1", "base_path": "/photos"},
+                {"app": "trip", "name": "Invented Trip", "version": "1", "base_path": "/trip",
+                 "scan": {"label": "Scan a ticket"}},
+            ]
+
+        base_ingest = mock.hmc_ingest_data
+
+        def receive(sub, name, mime, data, source, taken, meta, targets):
+            status, response = base_ingest(sub, name, mime, data, source, taken, meta, targets)
+            pdf.write_bytes(data)
+            receipts = response.get("receipts")
+            deliveries.append({"name": name, "mime": mime, "targets": targets, "status": status,
+                               "receipts": receipts})
+            time.sleep(5)  # Keep the client waiting for the first receipt after the body is received.
+            if args.parts and receipts:
+                response = dict(response, receipts=[dict(receipt, result="pending") for receipt in receipts])
+            return status, response
+
+        base_undo = mock.hmc_undo
+
+        def undo(receipt, sub):
+            status, response = base_undo(receipt, sub)
+            undos.append({"receipt": receipt, "status": status, "response": response})
+            return status, response
+
+        def record(method, handler, original):
+            path = handler.path.split("?")[0]
+            if path.startswith("/_hmc/api/ingest"):
+                requests.append([method, path])
+            if method == "GET" and path == "/_hmc/api/receipts" and deliveries:
+                receipt_reads.append(handler.path)
+            return original(handler)
+
+        get, post, put = mock.H.do_GET, mock.H.do_POST, mock.H.do_PUT
+        mock.H.do_GET = lambda handler: record("GET", handler, get)
+        mock.H.do_POST = lambda handler: record("POST", handler, post)
+        mock.H.do_PUT = lambda handler: record("PUT", handler, put)
+        mock.hmc_apps, mock.hmc_ingest_data, mock.hmc_undo = apps, receive, undo
+
+    products = args.runner.resolve() / "Build/Products"
+    app = products / "Debug-iphonesimulator/HMobile.app"
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    fixture = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))
+    with fixture["start"](ROOT, out, "three", configure=configure) as (origin, _):
+        config = plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes())
+        config = helpers["expand_testroot"](config, products)
+        target = next(helpers["xctestrun_targets"](config))
+        target.setdefault("TestingEnvironmentVariables", {}).update(
+            HM_SCAN_PORT=origin.rsplit(":", 1)[1], HM_SCAN_SIGN_IN="alice:alice-pass",
+            HM_SCAN_PARTS="1" if args.parts else "0")
+        target["UITargetAppPath"] = str(app)
+        xctestrun = out / "scan.xctestrun"
+        xctestrun.write_bytes(plistlib.dumps(config))
+        with (out / "test.log").open("w") as log:
+            result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(xctestrun),
+                "-destination", "platform=iOS Simulator,id=" + args.device, "-parallel-testing-enabled", "NO",
+                "-collect-test-diagnostics", "never", "-only-testing:HMobilePinchUITests/DocumentScanChecks",
+                "-resultBundlePath", str(out / "scan.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+    dimensions = []
+    if pdf.exists():
+        info = subprocess.run(["pdfinfo", "-f", "1", "-l", "3", str(pdf)], capture_output=True, text=True, check=True)
+        dimensions = re.findall(r"Page\s+\d+ size:\s+(\d+) x (\d+) pts", info.stdout)
+        (out / "pdfinfo.txt").write_text(info.stdout)
+    ordered_pages = dimensions == [("100", "160"), ("140", "160"), ("180", "160")]
+    delivered = deliveries[0] if len(deliveries) == 1 else {}
+    receipts = delivered.get("receipts") or []
+    expected_target = [{"app": "demo", "hint": "note"}]
+    undo_ok = len(undos) == 1 and len(receipts) == 1 and undos[0] == {
+        "receipt": receipts[0]["id"], "status": 200, "response": {"result": "undone"}}
+    if args.parts:
+        expected_path = (len(requests) >= 3 and requests[0] == ["POST", "/_hmc/api/ingest/uploads"]
+                         and requests[-1][1].endswith("/complete")
+                         and all(method == "PUT" for method, _ in requests[1:-1]))
+    else:
+        expected_path = requests == [["POST", "/_hmc/api/ingest"]]
+    report = {
+        "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+        "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),
+        "appSHA256": hashlib.sha256((app / "HMobile.debug.dylib").read_bytes()).hexdigest(),
+        "parts": args.parts, "requests": requests, "deliveries": deliveries, "undos": undos,
+        "pageDimensions": dimensions, "receiptReads": receipt_reads, "uiExitCode": result.returncode,
+    }
+    report["passed"] = not report["dirty"] and result.returncode == 0 and ordered_pages and expected_path and undo_ok \
+        and delivered.get("targets") == expected_target and delivered.get("mime") == "application/pdf" \
+        and delivered.get("name") == "Invented receipt.pdf" and receipts[0]["result"] == "delivered" \
+        and (not args.parts or any("app=demo" in url for url in receipt_reads))
+    (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps(report, indent=2))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

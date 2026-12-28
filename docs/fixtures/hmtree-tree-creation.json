@@ -1,0 +1,190 @@
+{
+  "person_filter": {
+    "key": "tree",
+    "path": "api/hm/trees",
+    "of": "tree",
+    "label": {
+      "en": "Trees",
+      "ru": "Деревья",
+      "hy": "Ծառեր"
+    },
+    "create": {
+      "label": {
+        "en": "Create a tree",
+        "ru": "Создать дерево",
+        "hy": "Ստեղծել ծառ"
+      },
+      "form": [
+        {
+          "key": "name",
+          "type": "string",
+          "label": "Name"
+        }
+      ]
+    }
+  },
+  "person_new": {
+    "id": "new",
+    "label": {
+      "en": "Add a person",
+      "ru": "Добавить человека"
+    },
+    "method": "POST",
+    "path": "api/hm/people",
+    "form": [
+      {
+        "key": "given",
+        "type": "string",
+        "label": "Given name"
+      },
+      {
+        "key": "surname",
+        "type": "string",
+        "label": "Surname"
+      },
+      {
+        "key": "sex",
+        "type": "enum",
+        "choices": [
+          "M",
+          "F",
+          "U"
+        ],
+        "label": "Sex"
+      },
+      {
+        "key": "birth",
+        "type": "string",
+        "label": "Birth",
+        "help": "As written: 1871, 03.1871 or 12.03.1871; other words are kept, undated"
+      }
+    ]
+  },
+  "tree": {
+    "kind": "tree",
+    "title": {
+      "en": "Trees",
+      "ru": "Деревья",
+      "hy": "Ծառեր"
+    },
+    "icon": "tree",
+    "list": {
+      "path": "api/hm/manage/trees",
+      "page": "none"
+    },
+    "detail": {
+      "path": "api/hm/manage/trees/{id}"
+    },
+    "fields": [
+      {
+        "key": "name",
+        "type": "text",
+        "role": "title",
+        "label": {
+          "en": "Name",
+          "ru": "Название"
+        }
+      },
+      {
+        "key": "people",
+        "type": "number",
+        "role": "subtitle",
+        "label": {
+          "en": "People",
+          "ru": "Людей"
+        }
+      },
+      {
+        "key": "role",
+        "type": "enum",
+        "choices": [
+          "owner",
+          "editor",
+          "viewer"
+        ],
+        "label": {
+          "en": "Your role",
+          "ru": "Ваша роль"
+        }
+      },
+      {
+        "key": "archived",
+        "type": "bool",
+        "label": {
+          "en": "Archived",
+          "ru": "В архиве"
+        }
+      },
+      {
+        "key": "open_to_linking",
+        "type": "bool",
+        "label": {
+          "en": "Open to linking",
+          "ru": "Открыто для связей"
+        }
+      }
+    ],
+    "layouts": [
+      "list"
+    ],
+    "actions": [
+      {
+        "id": "new",
+        "label": {
+          "en": "Create a tree",
+          "ru": "Создать дерево",
+          "hy": "Ստեղծել ծառ"
+        },
+        "method": "POST",
+        "path": "api/hm/manage/trees",
+        "form": [
+          {
+            "key": "name",
+            "type": "string",
+            "label": "Name"
+          }
+        ]
+      },
+      {
+        "id": "edit",
+        "label": {
+          "en": "Rename",
+          "ru": "Переименовать"
+        },
+        "method": "PATCH",
+        "path": "api/hm/manage/trees/{id}",
+        "form": [
+          {
+            "key": "name",
+            "type": "string",
+            "label": "Name"
+          },
+          {
+            "key": "open_to_linking",
+            "type": "bool",
+            "label": "Open to linking",
+            "help": "May take part in proposals to link people across trees"
+          }
+        ]
+      },
+      {
+        "id": "archive",
+        "label": {
+          "en": "Archive",
+          "ru": "В архив"
+        },
+        "method": "POST",
+        "path": "api/hm/manage/trees/{id}/archive"
+      },
+      {
+        "id": "unarchive",
+        "label": {
+          "en": "Unarchive",
+          "ru": "Вернуть из архива"
+        },
+        "method": "POST",
+        "path": "api/hm/manage/trees/{id}/unarchive"
+      }
+    ]
+  }
+}

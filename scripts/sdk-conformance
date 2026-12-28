@@ -1,0 +1,49 @@
+#!/usr/bin/env python3
+"""Run every pinned shared case through Swift and write the same report format as Kotlin."""
+import argparse
+import collections
+import json
+from pathlib import Path
+import re
+import subprocess
+
+ROOT = Path(__file__).resolve().parents[1]
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir(parents=True, exist_ok=False)
+    pins = sorted((ROOT / "contract").glob("*/PIN"))
+    pin = max(pins, key=lambda path: tuple(map(int, path.parent.name.split("."))))
+    manifest = json.loads((pin.parent / "sdk-cases.json").read_text())
+    ids = [case["id"] for case in manifest["cases"]]
+    if not ids or len(set(ids)) != len(ids):
+        parser.error("Missing or duplicate pinned cases")
+    log_path = output / "test.log"
+    with log_path.open("w") as log:
+        result = subprocess.run([str(ROOT / "scripts/test"), "--filter", "SharedConformanceTests"],
+                                cwd=ROOT, stdout=log, stderr=subprocess.STDOUT)
+    markers = re.findall(r"^shared-conformance: ([a-z0-9.-]+) (passed|failed)$", log_path.read_text(), re.MULTILINE)
+    reported = collections.defaultdict(list)
+    for case, state in markers:
+        reported[case].append(state)
+    cases = []
+    for case in ids:
+        states = reported[case]
+        status = states[0] if len(states) == 1 else "failed" if states else "not-run"
+        cases.append({"id": case, "status": status})
+    counts = collections.Counter(case["status"] for case in cases)
+    report = {
+        "hmkit_sha": pin.read_text().split()[2], "format": manifest["format"],
+        **{state: counts[state] for state in ["passed", "failed", "skipped", "not-run"]},
+        "cases": cases,
+    }
+    (output / "sdk-conformance.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(f"Swift SDK conformance: {counts['passed']}/{len(ids)} passed")
+    unknown = set(reported) - set(ids)
+    return int(result.returncode != 0 or counts["passed"] != len(ids) or bool(unknown))
+
+if __name__ == "__main__":
+    raise SystemExit(main())

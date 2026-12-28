@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Invented native upload pause/relaunch/resume with independent transport counts."""
+import argparse, os, hashlib, json, pathlib, plistlib, re, runpy, subprocess, threading, time
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = os.environ.get('HM_SIMULATOR_UDID', 'EFCF49F6-4A74-422E-B934-E97F234238B9')
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);modes=p.add_mutually_exclusive_group();modes.add_argument('--recovery',action='store_true');modes.add_argument('--home-status',action='store_true');modes.add_argument('--photo-backlog',action='store_true');p.add_argument('--large',action='store_true');a=p.parse_args()
+    out=a.output.resolve();out.mkdir();writes=[];gate=threading.Event();guard=threading.Lock();accepted=set();lost=[]
+    user="pause"+hashlib.sha256(str(out).encode()).hexdigest()[:8]
+    revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+    dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT))
+    def configure(mock):
+        mock.HMC_PEOPLE[user]=dict(mock.HMC_PEOPLE['alice'],handle=user,display='Invented pause fixture')
+        mock.USERS[user]=user+'-pass'
+        original_post,original_get=mock.H.do_POST,mock.H.do_GET
+        def post(self):
+            if self.path=='/__pause/release':gate.set();return self.send(200,{})
+            if self.path!='/_hmc/api/ingest':return original_post(self)
+            who=self.identity()
+            if not who:return self.send(401,{'error':'unauthenticated'})
+            raw=self.raw_body();parts=mock.form_parts(self.headers.get('Content-Type',''),raw)
+            file=parts['file'];data=file.get_payload(decode=True);sha=hashlib.sha256(data).hexdigest()
+            raw_targets=parts['targets'].get_payload(decode=True).decode()
+            targets='auto' if raw_targets=='auto' else json.loads(raw_targets)
+            with guard:
+                number=len(writes)+1;duplicate=sha in accepted;accepted.add(sha)
+                lose=a.recovery and not lost
+                if lose:lost.append(sha)
+                writes.append({'number':number,'sha256':sha,'bytes':len(data),'targets':targets,'at':time.monotonic(),'duplicate':duplicate})
+            if lose:return self.send(502,{'error':'Invented proxy lost the accepted app answer'})
+            if not a.recovery:gate.wait(timeout=90)
+            return self.send(200,{'receipts':[{'id':number,'parent':None,'at':number,'sha256':sha,'filename':file.get_filename(),'app':'demo','hint':None,'uri':None,'label':None,'via':'upload','result':'refused' if a.home_status and number==1 else 'duplicate' if duplicate else 'delivered','detail':''}]})
+        def get(self):
+            if self.path=='/__pause/state':
+                with guard:n=len(writes)
+                return self.send(200,{'started':n})
+            return original_get(self)
+        mock.H.do_POST,mock.H.do_GET=post,get
+    helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'))
+    fixture=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))
+    with fixture['start'](ROOT,out,'three',configure=configure) as (origin,_):
+        products=a.runner.resolve()/'Build/Products';app=products/'Debug-iphonesimulator/HMobile.app'
+        config=helpers['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()),products)
+        target=list(helpers['xctestrun_targets'](config))[0];target.setdefault('TestingEnvironmentVariables',{})['HM_PAUSE_PORT']=origin.rsplit(':',1)[1];target['UITargetAppPath']=str(app);target['TestingEnvironmentVariables']['HM_PAUSE_USER']=user
+        if a.home_status:target['TestingEnvironmentVariables']['HM_PAUSE_HOME_STATUS']='1'
+        if a.large:target['TestingEnvironmentVariables']['HM_PAUSE_LARGE']='1'
+        run=out/'pause.xctestrun';run.write_bytes(plistlib.dumps(config))
+        app_hash=hashlib.sha256((app/'HMobile.debug.dylib').read_bytes()).hexdigest()
+        for command in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,str(app)],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:
+            subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=command[0]!='uninstall')
+        if a.photo_backlog:
+            # Run on a fresh Simulator. iOS may also include stock sample photos in Recents.
+            paths=[]
+            for i in range(25):
+                path=out/f'invented-{i:02}.png'
+                path.write_bytes(fixture['png'](200, 200, i))
+                paths.append(str(path))
+            subprocess.run(['xcrun','simctl','addmedia',DEVICE,*paths],check=True)
+            subprocess.run(['xcrun','simctl','privacy',DEVICE,'grant','photos','com.arzumani.hmobile'],check=True)
+        try:
+            case='testPauseFinishesRunningAndResumeDoesNotDuplicate'
+            if a.recovery:case='testTransientUploadRecoversWithoutRetryOrRelaunch'
+            if a.photo_backlog:case='testPhotoBacklogCountsBeyondTheStagedBatch'
+            with (out/'test.log').open('w') as log:r=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(run),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/UploadPauseChecks/'+case,'-resultBundlePath',str(out/'pause.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+        finally:gate.set()
+    test_log=(out/'test.log').read_text()
+    cases=dict(re.findall(r"Test Case '-\[HMobilePinchUITests.UploadPauseChecks (\w+)\]' (passed|failed)",test_log))
+    exact=len(writes)==5 and len({w['sha256'] for w in writes})==5 and all(w['targets']=='auto' and w['bytes']>200000 for w in writes)
+    if a.recovery:
+        repeated=[w for w in writes if lost and w['sha256']==lost[0]]
+        exact=(len(writes)==6 and len(accepted)==5 and len(repeated)==2 and repeated[1]['duplicate'] and repeated[1]['at']-repeated[0]['at']>=0.8
+               and all(w['targets']=='auto' and w['bytes']>200000 for w in writes))
+    if a.photo_backlog:
+        total=re.search(r'HM_PHOTOS_BACKLOG_TOTAL (\d+)',test_log)
+        injected={hashlib.sha256(pathlib.Path(path).read_bytes()).hexdigest() for path in paths}
+        exact=(total is not None and len(writes)==len(accepted)==int(total[1])
+               and injected <= accepted and all(w['targets']=='auto' and w['bytes']>0 for w in writes))
+    final=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip();final_dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT))
+    report={'revision':revision,'finalRevision':final,'dirty':dirty,'finalDirty':final_dirty,'cases':cases,'writes':writes,'exactRequests':exact,'appSHA256':app_hash,'testExitCode':r.returncode,'passed':not dirty and not final_dirty and revision==final and r.returncode==0 and cases=={case:'passed'} and exact}
+    (out/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report));return 0 if report['passed'] else 1
+if __name__=='__main__':raise SystemExit(main())

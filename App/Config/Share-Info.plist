@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>HMAppBundle</key>
+	<string>$(HM_BUNDLE_ID)</string>
+	<key>HMAppGroup</key>
+	<string>group.$(HM_BUNDLE_ID)</string>
+	<key>HMKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)$(HM_BUNDLE_ID)</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<key>NSExtension</key>
+	<dict>
+		<key>NSExtensionPointIdentifier</key>
+		<string>com.apple.share-services</string>
+		<key>NSExtensionPrincipalClass</key>
+		<string>$(PRODUCT_MODULE_NAME).ShareViewController</string>
+		<key>NSExtensionAttributes</key>
+		<dict>
+			<!-- Live Photo bundles carry both resources; an image/PDF representation alone is insufficient. -->
+			<key>NSExtensionActivationRule</key>
+			<string>SUBQUERY(extensionItems, $item, SUBQUERY($item.attachments, $a, ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "com.apple.live-photo-bundle" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "com.apple.live-photo" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.image" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "com.adobe.pdf" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "com.apple.pkpass" OR ANY $a.registeredTypeIdentifiers UTI-CONFORMS-TO "public.plain-text" OR "public.text" IN $a.registeredTypeIdentifiers).@count &gt;= 1).@count &gt;= 1</string>
+		</dict>
+	</dict>
+</dict>
+</plist>

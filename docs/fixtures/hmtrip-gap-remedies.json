@@ -1,0 +1,172 @@
+{
+  "kind": "gap",
+  "title": {
+    "en": "Needs attention",
+    "ru": "Требует внимания"
+  },
+  "icon": "warning",
+  "list": {
+    "path": "api/hm/gaps",
+    "page": "none"
+  },
+  "detail": {
+    "path": "api/hm/gaps/{id}"
+  },
+  "fields": [
+    {
+      "key": "message",
+      "type": "text",
+      "role": "title",
+      "label": {
+        "en": "Warning",
+        "ru": "Предупреждение"
+      }
+    },
+    {
+      "key": "remedy",
+      "type": "text",
+      "role": "subtitle",
+      "label": {
+        "en": "What to do",
+        "ru": "Что сделать"
+      }
+    },
+    {
+      "key": "starts",
+      "type": "date",
+      "role": "date",
+      "label": {
+        "en": "From",
+        "ru": "С"
+      }
+    },
+    {
+      "key": "ends",
+      "type": "date",
+      "label": {
+        "en": "To",
+        "ru": "По"
+      }
+    },
+    {
+      "key": "severity",
+      "type": "enum",
+      "choices": [
+        "info",
+        "warn",
+        "error"
+      ],
+      "label": {
+        "en": "Severity",
+        "ru": "Важность"
+      }
+    },
+    {
+      "key": "code",
+      "type": "enum",
+      "choices": [
+        "unaccounted_nights",
+        "location_discontinuity",
+        "impossible_connection",
+        "no_arrival_time"
+      ],
+      "label": {
+        "en": "Kind",
+        "ru": "Вид"
+      }
+    },
+    {
+      "key": "ignored",
+      "type": "bool",
+      "label": {
+        "en": "Ignored",
+        "ru": "Скрыто"
+      }
+    },
+    {
+      "key": "trip",
+      "type": "ref",
+      "of": "trip",
+      "label": {
+        "en": "Trip",
+        "ru": "Поездка"
+      }
+    },
+    {
+      "key": "records",
+      "type": "ref",
+      "of": "record",
+      "many": true,
+      "label": {
+        "en": "Between",
+        "ru": "Между"
+      }
+    }
+  ],
+  "layouts": [
+    "list",
+    "timeline"
+  ],
+  "actions": [
+    {
+      "id": "ignore",
+      "label": {
+        "en": "Ignore",
+        "ru": "Скрыть"
+      },
+      "method": "PATCH",
+      "path": "api/hm/gaps/{id}",
+      "form": [
+        {
+          "key": "ignored",
+          "type": "bool",
+          "label": "Ignored"
+        }
+      ]
+    },
+    {
+      "id": "connect",
+      "label": {
+        "en": "Connect",
+        "ru": "Соединить"
+      },
+      "method": "POST",
+      "path": "api/hm/gaps/{id}/connect",
+      "when": {
+        "code": [
+          "location_discontinuity"
+        ]
+      },
+      "form": [
+        {
+          "key": "mode",
+          "type": "string",
+          "label": "Taxi, tram, metro, walk",
+          "help": "What it was; empty is a transfer"
+        }
+      ]
+    },
+    {
+      "id": "stay",
+      "label": {
+        "en": "Add a stay",
+        "ru": "Добавить жильё"
+      },
+      "method": "POST",
+      "path": "api/hm/gaps/{id}/stay",
+      "when": {
+        "code": [
+          "unaccounted_nights"
+        ]
+      },
+      "form": [
+        {
+          "key": "place",
+          "type": "string",
+          "label": "Where did you sleep?",
+          "help": "Empty is just a stay"
+        }
+      ]
+    }
+  ]
+}

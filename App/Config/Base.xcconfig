@@ -1,0 +1,38 @@
+// HMobile app target. Everything machine- or person-specific (the signing team, a bundle id
+// that team can register) goes in Local.xcconfig, which is gitignored: see
+// Local.xcconfig.example. The version is not set here: stamp-version writes VERSION into the
+// built Info.plist (M-54), so there is one record of it.
+PRODUCT_NAME = HMobile
+// The app's bundle id; the share extension is <this>.share, the App Group group.<this>, the
+// shared Keychain group <team prefix><this> (docs/architecture.md). Local.xcconfig may change it.
+HM_BUNDLE_ID = com.arzumani.hmobile
+PRODUCT_BUNDLE_IDENTIFIER = $(HM_BUNDLE_ID)
+CODE_SIGN_ENTITLEMENTS = Config/App.entitlements
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+TARGETED_DEVICE_FAMILY = 1
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+SWIFT_VERSION = 6.0
+CODE_SIGN_STYLE = Automatic
+ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon
+
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = Config/Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = HMC
+INFOPLIST_KEY_UILaunchScreen_Generation = YES
+INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES
+INFOPLIST_KEY_UISupportedInterfaceOrientations = UIInterfaceOrientationPortrait
+INFOPLIST_KEY_NSPhotoLibraryUsageDescription = HMC uploads selected albums to your home server and syncs HMFoto collections into Photos when enabled.
+INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = HMC saves pictures and videos you choose to your library.
+INFOPLIST_KEY_NSCameraUsageDescription = HMC uses the camera to photograph documents and cards you choose to send to an app.
+INFOPLIST_KEY_NSLocalNetworkUsageDescription = HMC talks to your home server and its apps on the home network.
+INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = HMC notes where you scan a card, centers a photo map on you when you ask, and can show your location on the Trip widget map when you turn it on.
+// Every build writes the texts it uses, so scripts/language-check can compare them with the catalog.
+SWIFT_EMIT_LOC_STRINGS = YES
+MARKETING_VERSION = 0.0.0
+CURRENT_PROJECT_VERSION = 0
+
+// stamp-version edits the processed Info.plist in place, which the script sandbox forbids.
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+
+#include? "Local.xcconfig"

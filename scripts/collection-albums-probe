@@ -1,0 +1,171 @@
+#!/usr/bin/env python3
+"""Invented PhotoKit albums, consent and public sync on an isolated disposable Simulator.
+Never signs in to live HMC. Keeps Photos identity proof and screenshots in --output.
+"""
+import argparse,copy,hashlib,json,pathlib,plistlib,re,runpy,subprocess,threading
+from urllib.parse import urlsplit,parse_qs
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+APP='com.arzumani.hmobile'
+def cmd(args):return subprocess.check_output(args,text=True).strip()
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--large',action='store_true');p.add_argument('--board',action='store_true');p.add_argument('--outgoing',action='store_true');args=p.parse_args()
+    if args.outgoing: args.board=True
+    out=args.output.resolve();out.mkdir();device=cmd(['xcrun','simctl','create','HMC invented collection albums','com.apple.CoreSimulator.SimDeviceType.iPhone-17','com.apple.CoreSimulator.SimRuntime.iOS-27-0'])
+    state=dict(phase='initial',seed=None,originalDownloads=0,writes=0,reads=[],phases=[],outgoing=[],remoteRevision=1,remote=None,boardRevision=1)
+    replies={};lock=threading.RLock();release=threading.Event()
+    fixture=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'));png=fixture['png'];blobs=[png(80,80,10),png(80,80,20)]
+    def configure(mock):
+        mock.DEMO_CONTRACT.update(app='hmfoto',name='HMFoto',sync=dict(url='api/v1/sync',kinds=['collection']),entities=['photograph','collection'])
+        album_rows = ('new_albums', 'album_contents', 'deleted_albums')
+        if args.board:
+            mock.DEMO_CONTRACT['photo_sync'] = dict(path='api/hm/photo-sync', rows={row: ['to_hmfoto' if args.outgoing else 'to_device'] for row in album_rows})
+        original_get,original_post=mock.H.do_GET,mock.H.do_POST
+        def change(phase):
+            members={'initial':[0,1],'reorder':[1,0],'partial':[0,1],'scope':[1]}.get(phase,[])
+            if phase=='delete':return dict(uri='hm://hmfoto/collection/1',rev=4,deleted=True)
+            return dict(uri='hm://hmfoto/collection/1',rev={'initial':1,'reorder':2,'partial':3,'scope':2}[phase],item=dict(id='1',title='Invented collection' if phase=='initial' else 'Incomplete title' if phase=='partial' else 'Renamed collection',count=len(members),items=['hm://hmfoto/photograph/'+str(n) for n in members],chapters=[]),resources=[dict(path='originals/'+str(n)+'.png',sha256=hashlib.sha256(blobs[n]).hexdigest(),bytes=len(blobs[n]),mime='image/png',optional=True) for n in members])
+        def get(h):
+            path=urlsplit(h.path).path;q=parse_qs(urlsplit(h.path).query)
+            if path=='/__albums/release':release.set();return h.send(200,{'ok':True})
+            if path.startswith('/demo/originals/'):
+                if not h.identity():return h.send(401,{'error':'unauthenticated'})
+                n=int(path.rsplit('/',1)[1].split('.')[0])
+                with lock:state['originalDownloads']+=1
+                if not release.wait(timeout=40):return h.send(503,{'error':'Invented transfer hold expired'})
+                return h.send(200,blobs[n],'image/png')
+            with lock:
+                if path=='/__albums/seed.png':return h.send(200,blobs[0],'image/png')
+                if path=='/__albums/foreign.png':return h.send(200,blobs[1],'image/png')
+                if path=='/__albums/phase':
+                    state['phase']=q['value'][0];state['phases'].append(state['phase']);return h.send(200,{'ok':True})
+                if path=='/__albums/stats':return h.send(200,copy.deepcopy(state))
+                if path=='/_hmc/api/apps':
+                    if not h.identity():return h.send(401,{'error':'unauthenticated'})
+                    return h.send(200,dict(contract='2.0' if args.board else None,apps=[dict(app='hmfoto',name='HMFoto',version='0.00.1',base_path='/demo',icon=None,health='healthz')],links=[],me=dict(handle='alice',display='Invented person',is_admin=False)))
+                if path=='/_hmc/api/sync-board' and args.board:
+                    if not h.identity():return h.send(401,{'error':'unauthenticated'})
+                    state['reads'].append(dict(route='board'))
+                    direction = 'to_hmfoto' if args.outgoing else 'to_device'
+                    rows = {row: dict(value=direction, allowed=['off', direction], since='2026-12-01T10:00:00Z') for row in album_rows}
+                    rows.update({row: dict(value='off', allowed=['off'], since=None) for row in ('new_items', 'deleted_items')})
+                    return h.send(200,dict(revision=state['boardRevision'],sync=True,app='hmfoto',preset='custom',rows=rows,cleanup=dict(after_days=None,keep_favourites=True)))
+                if path=='/_hmc/api/ingest/sources':
+                    if not h.identity():return h.send(401,{'error':'unauthenticated'})
+                    state['reads'].append(dict(route='index'))
+                    rows=[] if not state['seed'] else [dict(sha256=hashlib.sha256(blobs[0]).hexdigest(),bytes=len(blobs[0]),source='ios-local:'+state['seed'],result='live')]
+                    return h.send(200,dict(sources=rows,next=None))
+                if path=='/_hmc/api/receipts' and args.outgoing:
+                    if not h.identity():return h.send(401,{'error':'unauthenticated'})
+                    receipts = []
+                    for n,id in enumerate(state.get('assets', [])):
+                        for part in ('', '#motion'):
+                            receipts.append(dict(id=10-n*2-(part!=''),at=12,filename='same.png',app='hmfoto',
+                                                 uri=f'hm://hmfoto/photograph/{n}'+('-motion' if part else ''),
+                                                 source='ios-local:'+id+part,via='upload',result='delivered',detail=''))
+                    return h.send(200,dict(receipts=receipts,next=None))
+                if path=='/demo/api/v1/sync':
+                    if not h.identity():return h.send(401,{'error':'unauthenticated'})
+                    phase=state['phase'];state['reads'].append(dict(route='sync',phase=phase,query=q))
+                    if args.outgoing:
+                        rev=state['remoteRevision'];remote=state['remote'];changes=[]
+                        if remote is not None and q.get('since')!=[str(rev)]:
+                            item=copy.deepcopy(remote)
+                            item['count']=len(item['items'])
+                            resources=[dict(path='originals/'+str(n)+'.png',sha256=hashlib.sha256(blobs[n]).hexdigest(),
+                                            bytes=len(blobs[n]),mime='image/png',optional=True) for n in
+                                       (int(uri.rsplit('/',1)[1]) for uri in item['items'])]
+                            changes=[dict(uri='hm://hmfoto/collection/1',rev=rev,item=item,resources=resources)]
+                        if remote is None and rev>1 and 'since' in q and q['since']!=[str(rev)]:
+                            changes=[dict(uri='hm://hmfoto/collection/1',rev=rev,deleted=True)]
+                        return h.send(200,dict(as_of=rev,scope='outbound',next=None,changes=changes))
+                    if 'after' in q:return h.send(503 if phase=='partial' else 410,{'error':'Invented interrupted walk'})
+                    rev={'initial':1,'reorder':2,'partial':3,'scope':2,'delete':4}[phase];scope='scope-b' if phase in ('scope','delete') else 'scope-a'
+                    changes=[] if q.get('since')==[str(rev)] else [change(phase)]
+                    if args.board and changes and not changes[0].get('deleted'):
+                        changes[0]['item']['mine'] = True
+                        shared = copy.deepcopy(changes[0])
+                        shared.update(uri='hm://hmfoto/collection/2', item={**shared['item'], 'id':'2', 'title':'Shared collection', 'mine':False})
+                        changes.append(shared)
+                    return h.send(200,dict(as_of=rev,scope=scope,next='broken-page' if phase=='partial' else None,changes=changes))
+            return original_get(h)
+        def post(h):
+            if urlsplit(h.path).path=='/__albums/seed':
+                with lock:state['seed']=h.body()['id']
+                return h.send(200,{'ok':True})
+            if urlsplit(h.path).path=='/__albums/assets' and args.outgoing:
+                body=h.body()
+                with lock:state['assets']=[body['one'],body['two']]
+                return h.send(200,{'ok':True})
+            if urlsplit(h.path).path=='/demo/api/hm/photo-sync/albums' and args.outgoing:
+                if not h.identity():return h.send(401,{'error':'unauthenticated'})
+                body=h.body();key=h.headers['Idempotency-Key'];revision=int(h.headers['X-HM-Board'])
+                with lock:
+                    state['outgoing'].append(dict(key=key,revision=revision,ops=body['ops']))
+                    if state['phase']=='conflict':
+                        state['boardRevision']+=1
+                        state['phase']='after-conflict'
+                    if revision != state['boardRevision']:
+                        return h.send(409,dict(refused='board',revision=state['boardRevision']))
+                    if key in replies:return h.send(200,replies[key])
+                    results=[]
+                    uri='hm://hmfoto/collection/1'
+                    for op in body['ops']:
+                        kind=op['op']
+                        if kind=='create':
+                            assert state['remote'] is None
+                            state['remote']=dict(id='1',title=op['title'],items=op['items'],mine=True)
+                        else:
+                            assert op['album']==uri and state['remote'] is not None
+                            remote=state['remote']
+                            if kind=='add':remote['items']+=op['items']
+                            if kind=='remove':remote['items']=[item for item in remote['items'] if item not in op['items']]
+                            if kind=='rename':remote['title']=op['title']
+                            if kind=='delete':state['remote']=None
+                        results.append(dict(result='done',uri=uri))
+                        state['remoteRevision']+=1
+                    replies[key]=dict(ops=results)
+                    if state['phase']=='lost-reply':
+                        state['phase']='reply-available'
+                        return h.send(503,{'error':'Invented response loss'})
+                    return h.send(200,replies[key])
+            if not urlsplit(h.path).path.startswith('/_hmc/api/login'):
+                with lock:state['writes']+=1
+            return original_post(h)
+        mock.H.do_GET,mock.H.do_POST=get,post
+    report=dict(revision=cmd(['git','-C',str(ROOT),'rev-parse','HEAD']),dirty=bool(cmd(['git','-C',str(ROOT),'status','--porcelain'])),device=device,passed=False)
+    try:
+        subprocess.run(['xcrun','simctl','boot',device],check=True);subprocess.run(['xcrun','simctl','bootstatus',device,'-b'],check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(['xcrun','simctl','ui',device,'appearance','dark' if args.large else 'light'],check=True)
+        helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'));products=args.runner.resolve()/'Build/Products'
+        config=helpers['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()),products)
+        target=list(helpers['xctestrun_targets'](config))[0];target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app')
+        runner=products/'Debug-iphonesimulator/HMobilePinchUITests-Runner.app'
+        runner_id=plistlib.loads((runner/'Info.plist').read_bytes())['CFBundleIdentifier']
+        for app in [pathlib.Path(target['UITargetAppPath']),runner]:subprocess.run(['xcrun','simctl','install',device,str(app)],check=True,stdout=subprocess.DEVNULL)
+        for bundle in [APP,runner_id]:subprocess.run(['xcrun','simctl','privacy',device,'grant','photos',bundle],check=True)
+        test='testDeviceAlbumOnlyPublishesProspectiveChanges' if args.outgoing else 'testExplicitConsentCompleteSyncReorderRetryScopeAndTombstone'
+        with fixture['start'](ROOT,out,'three',configure=configure) as (origin,_):
+            target.setdefault('TestingEnvironmentVariables',{}).update(HM_ALBUMS_PORT=origin.rsplit(':',1)[1],HM_ALBUMS_LARGE='1' if args.large else '0',HM_ALBUMS_BOARD='1' if args.board else '0',HM_ALBUMS_OUTGOING='1' if args.outgoing else '0')
+            path=out/'albums.xctestrun';path.write_bytes(plistlib.dumps(config))
+            with (out/'test.log').open('w') as log:r=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+device,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/CollectionAlbumChecks/'+test,'-resultBundlePath',str(out/'albums.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+        cases=dict(re.findall(r"Test Case '-\[HMobilePinchUITests.CollectionAlbumChecks (\w+)\]' (passed|failed)",(out/'test.log').read_text()))
+        reads=state['reads'];oracle=state['originalDownloads']==1 and state['writes']==0 and state['phases']==['reorder','partial','reorder','scope','delete'] and any(x.get('phase')=='scope' and not x.get('query',{}).get('since') for x in reads) and any(x.get('phase')=='partial' and x.get('query',{}).get('after')==['broken-page'] for x in reads)
+        if args.board: oracle = oracle and sum(x['route']=='board' for x in reads) >= 10
+        if args.outgoing:
+            writes=state['outgoing']
+            operations=[[op['op'] for op in req['ops']] for req in writes]
+            oracle=(len(writes)==6 and operations==[['create'],['create'],['remove','add'],['rename'],['rename'],['delete']]
+                    and writes[0]==writes[1] and writes[0]['ops'][0]['items']==['hm://hmfoto/photograph/0']
+                    and writes[2]['ops'][0]['items']==['hm://hmfoto/photograph/0']
+                    and writes[2]['ops'][1]['items']==['hm://hmfoto/photograph/1']
+                    and writes[-1]['revision']==2 and state['remote'] is None and state['originalDownloads']==0)
+        report.update(cases=cases,requests=oracle,state=state,exitCode=r.returncode)
+        report['passed']=not report['dirty'] and r.returncode==0 and len(cases)==1 and all(v=='passed' for v in cases.values()) and oracle
+        print(json.dumps(dict(passed=report['passed'],cases=cases,requests=oracle)))
+    finally:
+        (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+        subprocess.run(['xcrun','simctl','shutdown',device],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        # Retain this isolated invented library for independent inspection; no erase or cleanup
+        # touches the operator's Simulator or phone library.
+    return 0 if report['passed'] else 1
+if __name__=='__main__':raise SystemExit(main())

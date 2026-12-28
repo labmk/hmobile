@@ -1,0 +1,21 @@
+#!/bin/sh
+# scripts/web-settings-check: settings, administration and menus are HMC's web pages. The app opens
+# them and holds no second copy: the two always drifted apart. This fails when
+# a source calls the routes a native copy would need, or names the menu contract.
+#
+# Allowed: `settings/config` (the household's language), `system` and `system/update` (the update
+# Attention offers), `ops/apps/<app>/...` (the same, for an app), `/_hmc/search/index` (the search).
+set -eu
+cd "$(dirname "$0")/.."
+bad=$(grep -rnE --include='*.swift' \
+  -e '"(GET|PUT|POST|PATCH|DELETE)", *"(menu|registry|people|links|tvs|audit|files|web-access|tasks|settings/schema)' \
+  -e '"(PUT|POST|PATCH|DELETE)", *"settings' \
+  -e '"(GET|PUT|POST|PATCH|DELETE)", *"system/[^"]*"' \
+  -e 'hm-menu/' \
+  Sources App/HMobile App/Common App/HMShare App/HMWidgets | grep -vF '"POST", "system/update"' || true)
+if [ -n "$bad" ]; then
+  echo "a settings page of HMC is rebuilt in the app; open the web page instead (docs/architecture.md):" >&2
+  echo "$bad" >&2
+  exit 1
+fi
+echo "settings are web pages only"

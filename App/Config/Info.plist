@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleURLTypes</key>
+    <array><dict><key>CFBundleURLName</key><string>HMC sign-in</string>
+    <key>CFBundleURLSchemes</key><array><string>hmobile</string></array></dict></array>
+	<!-- Plain http only to local addresses: a mock HMC or a stranger's app on the LAN (M-52). -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
+	<!-- Only exempt cryptography: HTTPS, SHA-256 and HMAC from the system. App Store Connect asks
+	     about every build without this key. -->
+	<key>ITSAppUsesNonExemptEncryption</key>
+	<false/>
+	<!-- Photo sync's processing window (docs/architecture.md); must match PhotoSync.task. -->
+	<key>BGTaskSchedulerPermittedIdentifiers</key>
+	<array>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).uploads.sync</string>
+		<string>$(PRODUCT_BUNDLE_IDENTIFIER).carried.sync</string>
+	</array>
+	<!-- Shared with the share extension (Shared.swift): the same three lines in Share-Info.plist. -->
+	<key>HMAppBundle</key>
+	<string>$(HM_BUNDLE_ID)</string>
+	<key>HMAppGroup</key>
+	<string>group.$(HM_BUNDLE_ID)</string>
+	<key>HMKeychainGroup</key>
+	<string>$(AppIdentifierPrefix)$(HM_BUNDLE_ID)</string>
+	<key>UIBackgroundModes</key>
+	<array>
+		<string>processing</string>
+	</array>
+</dict>
+</plist>

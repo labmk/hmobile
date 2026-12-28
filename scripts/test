@@ -1,0 +1,44 @@
+#!/bin/sh
+# scripts/test — the M0 verify: HMSDK against the PINNED contract, on the Mac, no homesrv.
+#
+#   scripts/test [swift test args...]      HMKIT=<hmkit checkout> (default ../hmkit)
+#
+# 1. Reads contract/<x.y>/PIN ("hmkit <version> <sha>"), never hmkit main.
+# 2. Checks the vendored contract files are byte-identical to hmkit at that sha: a copy that
+#    drifted from what it claims to pin is a pin in name only.
+# 3. Extracts hmkit at that sha into .build/hmkit-<sha>, so mock-hmc is the pinned one too,
+#    whatever branch the checkout is on.
+# 4. Runs swift test with HMKIT_DIR pointing there. MockHMC fails, never skips, without it.
+set -eu
+cd "$(dirname "$0")/.."
+kit=${HMKIT:-../hmkit}
+pin=$(ls -d contract/*/PIN | tail -1)
+dir=$(dirname "$pin")
+set -- $(cat "$pin") ${1+"$@"}
+ver=$2 sha=$3; shift 3
+
+git -C "$kit" cat-file -e "$sha^{commit}" 2>/dev/null || git -C "$kit" fetch -q origin
+for f in "$dir"/*; do
+  b=$(basename "$f"); [ "$b" = PIN ] && continue
+  git -C "$kit" show "$sha:contract/$b" | cmp -s - "$f" || { echo "$f differs from hmkit $ver ($sha)" >&2; exit 1; }
+done
+cmp -s "$dir/hm-app.schema.json" Sources/HMSDK/Resources/hm-app.schema.json \
+  || { echo "bundled schema differs from $dir/hm-app.schema.json" >&2; exit 1; }
+
+out=.build/hmkit-$sha
+if [ ! -f "$out/tools/mock-hmc" ]; then
+  rm -rf "$out"; mkdir -p "$out"
+  git -C "$kit" archive "$sha" | tar -x -C "$out"
+fi
+scripts/web-settings-check
+scripts/language-check
+echo "contract $(basename "$dir") pinned to hmkit $ver ($(echo "$sha" | cut -c1-7)); mock-hmc from $out"
+
+# Command Line Tools (no Xcode) passes Swift Testing's macro plugin directory to one compile
+# step but not to the test target's files ("plugin for module 'TestingMacros' not found" on
+# every incremental build). Naming it is harmless where it already works.
+plugins="$(dirname "$(xcrun -f swiftc)")/../lib/swift/host/plugins/testing"
+extra=""
+[ -d "$plugins" ] && extra="-Xswiftc -plugin-path -Xswiftc $plugins"
+
+HMKIT_DIR="$PWD/$out" exec swift test $extra ${1+"$@"}

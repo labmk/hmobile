@@ -1,0 +1,69 @@
+#!/usr/bin/env python3
+"""Check the mounted photo sync board and first-upload setup on an isolated iPhone 17 Simulator."""
+import argparse
+import json
+import pathlib
+import plistlib
+import runpy
+import subprocess
+root = pathlib.Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--products', type=pathlib.Path, required=True,
+                    help='Build/Products from HMobile and HMobilePinch build-for-testing')
+parser.add_argument('--output', type=pathlib.Path, required=True)
+args = parser.parse_args()
+out = args.output.resolve()
+out.mkdir()
+products = args.products.resolve()
+fixture = runpy.run_path(str(root/'scripts/pinch-fixture.py'))
+helpers = runpy.run_path(str(root/'scripts/pinch-probe'))
+writes = []
+reads = []
+
+def configure(mock):
+    read, save = mock.hmc_board, mock.hmc_board_put
+
+    def trace_read(user):
+        board = read(user)
+        reads.append({'user': user, 'revision': board['revision']})
+        return board
+
+    def trace_save(user, match, changes):
+        result, reply = save(user, match, changes)
+        writes.append({'user': user, 'ifMatch': match, 'changes': changes, 'status': result})
+        return result, reply
+
+    mock.hmc_board, mock.hmc_board_put = trace_read, trace_save
+
+pages = {'/_hmc/sync': '<html><body><h1>Invented account photo sync board</h1></body></html>'}
+
+def sim(*args):
+    return subprocess.check_output(['xcrun','simctl',*args],text=True).strip()
+device = sim('create','HMC invented photo sync setup','com.apple.CoreSimulator.SimDeviceType.iPhone-17','com.apple.CoreSimulator.SimRuntime.iOS-27-0')
+try:
+    sim('boot',device)
+    sim('bootstatus',device,'-b')
+    app = products/'Debug-iphonesimulator/HMobile.app'
+    sim('install',device,str(app))
+    sim('privacy',device,'grant','photos','com.arzumani.hmobile')
+    with fixture['start'](root,out,'three',configure=configure,pages=pages) as (origin,_):
+        config = plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes())
+        config = helpers['expand_testroot'](config,products)
+        target = next(iter(helpers['xctestrun_targets'](config)))
+        target.setdefault('TestingEnvironmentVariables',{})['HM_BOARD_PORT'] = origin.rsplit(':',1)[1]
+        target['UITargetAppPath'] = str(app)
+        path = out/'board.xctestrun'; path.write_bytes(plistlib.dumps(config))
+        with (out/'test.log').open('w') as log:
+            result = subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination',
+                f'platform=iOS Simulator,id={device}','-parallel-testing-enabled','NO','-collect-test-diagnostics',
+                'never','-only-testing:HMobilePinchUITests/PhotoSyncSetupChecks','-resultBundlePath',str(out/'board.xcresult')],
+                stdout=log,stderr=subprocess.STDOUT)
+        assert not result.returncode
+        assert "testBoardFirstUploadAndSingleSavedDecision]' passed" in (out/'test.log').read_text()
+        assert writes == [{'user': 'alice', 'ifMatch': '"0"', 'changes': {'sync': False}, 'status': 200}]
+        assert [read['revision'] for read in reads].count(0) >= 3
+        assert any(read['revision'] == 1 for read in reads)
+        print('Photo sync setup Simulator flow passed')
+finally:
+    (out/'requests.json').write_text(json.dumps(dict(reads=reads, writes=writes), indent=2))
+    sim('shutdown',device)

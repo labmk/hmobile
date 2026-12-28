@@ -1,0 +1,108 @@
+#!/usr/bin/env python3
+"""Native Settings > Trees checks with invented trees and independent mutation checks."""
+import os
+import argparse
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = os.environ.get("HM_PROBE_DEVICE", "EFCF49F6-4A74-422E-B934-E97F234238B9")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--runner", type=pathlib.Path, required=True)
+    args = parser.parse_args()
+    out = args.output.resolve()
+    out.mkdir()
+    writes, state = [], {}
+    def configure(mock):
+        import copy
+        mock.DEMO_CONTRACT.update(app="hmtree", name="HMtree")
+        # This online navigation fixture does not implement the demo's offline sync.
+        # Advertising it would correctly lock mutations when its metadata disagrees.
+        mock.DEMO_CONTRACT.pop("sync", None)
+        person = {'kind':'person','title':{'en':'People'},'list':{'path':'api/hm/people','page':'none'},'detail':{'path':'api/hm/people/{id}'},'fields':[{'key':'name','type':'text','role':'title'}],'layouts':['list']}
+        tree = json.loads((ROOT/'docs/fixtures/tree-management.json').read_text())
+        mock.DEMO_VIEWS['entities'] = [person,tree]
+        mock.DEMO_CONTRACT["entities"] = [e["kind"] for e in mock.DEMO_VIEWS["entities"]]
+        mock.DEMO_PATHS = {e['list']['path']:e for e in [person,tree]}
+        other = {'id':'other','name':'Other tree','people':3,'role':'viewer','archived':False,'open_to_linking':False}
+        mock.DEMO_CONTENT.update(person=[{'id':'p1','name':'Invented person'}],tree=[other.copy()])
+        state['rows'] = mock.DEMO_CONTENT['tree']; state['other'] = other
+        def wrap(method,original):
+            def call(handler):
+                path = handler.path.split('?')[0]
+                base = '/demo/api/hm/manage/trees'
+                if not (path == base or path.startswith(base+'/')): return original(handler)
+                who = handler.identity()
+                if not who: return handler.send(401,{'error':'unauthenticated'})
+                body = handler.body()
+                writes.append({'method':method,'path':path,'body':body})
+                if path == base and method == 'POST':
+                    if set(body) != {'name'}: return handler.send(400,{'error':'name required'})
+                    row = dict(id='scratch',name=body['name'],people=0,role='owner',archived=False,open_to_linking=False)
+                    state['rows'].append(row); return handler.send(201,row.copy())
+                parts = path[len(base)+1:].split('/')
+                row = next((r for r in state['rows'] if r['id']==parts[0]),None)
+                if not row: return handler.send(404,{'error':'not found'})
+                if row['role'] != 'owner': return handler.send(403,{'error':'owner only'})
+                if method=='PATCH' and len(parts)==1:
+                    if set(body)-{'name','open_to_linking'}: return handler.send(400,{'error':'unexpected key'})
+                    row.update(body)
+                elif method=='POST' and len(parts)==2 and parts[1] in ['archive','unarchive'] and body=={}:
+                    row['archived'] = parts[1]=='archive'
+                else: return handler.send(400,{'error':'unexpected operation'})
+                return handler.send(200,row.copy())
+            return call
+        for method in ['POST','PATCH']: setattr(mock.H,'do_'+method,wrap(method,getattr(mock.H,'do_'+method)))
+
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    with start(ROOT, out, "three", configure=configure) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"
+        config = plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes())
+        config = helpers["expand_testroot"](config, products)
+        target = list(helpers["xctestrun_targets"](config))[0]
+        target.setdefault("TestingEnvironmentVariables", {})["HM_TREE_PORT"] = origin.rsplit(":", 1)[1]
+        target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        path = out / "trees.xctestrun"
+        path.write_bytes(plistlib.dumps(config))
+        for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, target["UITargetAppPath"]],
+                        ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+            subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+        with (out / "test.log").open("w") as log:
+            result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path),
+                "-destination", "platform=iOS Simulator,id=" + DEVICE, "-parallel-testing-enabled", "NO",
+                "-collect-test-diagnostics", "never", "-only-testing:HMobilePinchUITests/TreeManagementChecks",
+                "-resultBundlePath", str(out / "trees.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        cases = re.findall(r"Test Case '-\[HMobilePinchUITests.TreeManagementChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text())
+        expected = {"testTreeLifecycleAndCancel", "testOwnerRefusalAndBackHome"}
+        base = '/demo/api/hm/manage/trees'
+        correct = (writes == [
+            {'method':'POST','path':base+'/other/archive','body':{}},
+            {'method':'POST','path':base,'body':{'name':'Scratch tree'}},
+            {'method':'PATCH','path':base+'/scratch','body':{'name':'Renamed scratch'}},
+            {'method':'POST','path':base+'/scratch/archive','body':{}},
+            {'method':'POST','path':base+'/scratch/unarchive','body':{}}]
+            and state['rows'][0]==state['other'] and len(state['rows'])==2
+            and state['rows'][1]==dict(id='scratch',name='Renamed scratch',people=0,role='owner',archived=False,open_to_linking=False))
+        report = {"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+            "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),
+            "appSHA256": hashlib.sha256((products / "Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib").read_bytes()).hexdigest(),
+            "cases": dict(cases), "writes": writes, "independentChangedKeysAndOwnerBoundary": correct, "testExitCode": result.returncode}
+        report["passed"] = (not report["dirty"] and result.returncode == 0 and len(cases) == len(expected) and set(report["cases"]) == expected
+                            and all(v == "passed" for v in report["cases"].values()) and correct)
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report))
+        return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

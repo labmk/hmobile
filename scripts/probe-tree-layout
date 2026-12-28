@@ -1,0 +1,16 @@
+#!/bin/bash
+# Read local graph/canonical-output pairs; never print private payloads or names.
+set -euo pipefail
+repo=$(cd "$(dirname "$0")/.." && pwd)
+cd "$repo"
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/hmobile-tree-probe.XXXXXX")
+swift build > "$scratch/build.log" 2>&1 || { tail -30 "$scratch/build.log"; exit 1; }
+products=$(swift build --show-bin-path)
+if [[ -f "$products/HMSDK.o" ]]; then
+    objects=("$products/HMSDK.o")
+else
+    objects=("$products/HMSDK.build/"*.o)
+fi
+swiftc -I "$products" -I "$products/Modules" "$repo/scripts/probe-tree-layout.swift" "${objects[@]}" -o "$scratch/probe"
+cp -R "$products/HMSDK_HMSDK.bundle" "$scratch/HMSDK_HMSDK.bundle"
+"$scratch/probe" "$@"

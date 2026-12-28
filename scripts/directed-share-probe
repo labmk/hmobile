@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Production destination chooser and original request oracle, invented files only."""
+import argparse,copy,hashlib,json,pathlib,plistlib,re,runpy,subprocess,threading
+from urllib.parse import urlsplit,parse_qs
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+APP='com.arzumani.hmobile'
+def cmd(args):return subprocess.check_output(args,text=True).strip()
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--large',action='store_true')
+    mode = p.add_mutually_exclusive_group()
+    mode.add_argument('--wallet-only', action='store_true')
+    mode.add_argument('--text-only', action='store_true')
+    args=p.parse_args()
+    out=args.output.resolve();out.mkdir();device=cmd(['xcrun','simctl','create','HMC invented directed sharing','com.apple.CoreSimulator.SimDeviceType.iPhone-17','com.apple.CoreSimulator.SimRuntime.iOS-27-0'])
+    state=dict(mode=None,uploads=[],ingress=0,fixed=False);scenarios=[];lock=threading.RLock();release=threading.Event();release.set()
+    blob=b'%PDF-1.4\nInvented directed share fixture\n%%EOF\n'
+    def configure(mock):
+        mock.DEMO_CONTRACT['ingest']['accepts']+=['application/pdf','video/*','application/vnd.apple.pkpass']
+        original_get=mock.H.do_GET;original_send=mock.hmc_send;original_post=mock.H.do_POST
+        def get(h):
+            path=urlsplit(h.path).path;q=parse_qs(urlsplit(h.path).query)
+            if path=='/_hmc/api/me' and not release.is_set():release.wait(timeout=35)
+            with lock:
+                if path.startswith('/__share/'):
+                    if path.endswith('/fix'):state['fixed']=True
+                    if path.endswith('/arm'):release.clear()
+                    if path.endswith('/release'):release.set()
+                    if path.endswith('/reset'):
+                        if state['mode']:scenarios.append(copy.deepcopy(state))
+                        state.update(mode=q['mode'][0],uploads=[],ingress=0,fixed=False)
+                    return h.send(200,dict(uploads=len(state['uploads']),ingress=state['ingress']))
+                if path=='/demo/.well-known/hm-app.json' and state['mode']=='incompatible':
+                    contract=copy.deepcopy(mock.DEMO_CONTRACT);contract['ingest']['accepts']=['image/*']
+                    return h.send(200,contract)
+                if path=='/_hmc/api/apps':
+                    if not h.identity():return h.send(401,{'error':'unauthenticated'})
+                    entries = [('demo','HMTrip invented'),('imageonly','HMImages invented'),('itemonly','HMItem invented'),('tiny','HMTiny invented'),('passonly','Passes only')]
+                    if args.text_only:
+                        entries += [('hmbi', 'HMBI invented'), ('hmfin', 'HMFin invented')]
+                    return h.send(200,dict(contract='2.0',apps=[dict(app=a,name=n,version='0.00.1',base_path='/'+a,icon=None,health='healthz') for a,n in entries if not (a=='demo' and state['mode']=='removed')]+[dict(app='mounted',name='Mounted program',version='',base_path='/mounted',icon=None,health=None)],me=dict(handle='alice',display='Invented person',is_admin=False)))
+                for a in ['imageonly','itemonly','tiny','passonly','hmbi','hmfin']:
+                    if path=='/'+a+'/.well-known/hm-app.json':
+                        if a=='imageonly' and state['mode']=='failure' and not state['fixed']:return h.send(500,{'error':'invented failure'})
+                        contract=copy.deepcopy(mock.DEMO_CONTRACT);contract.update(app=a,base_path='/'+a)
+                        if a=='imageonly':contract['ingest']['accepts']=['image/*']
+                        if a=='itemonly':contract['ingest']['into_only']=True
+                        if a=='passonly':contract['ingest']['accepts']=['application/vnd.apple.pkpass']
+                        if a=='tiny':contract['ingest']['max_bytes']=1
+                        if a in ('hmbi', 'hmfin'):contract['ingest']['accepts']=['text/plain']
+                        return h.send(200,contract)
+            return original_get(h)
+        def send(sid,targets,sub):
+            spool=mock.HMC_SPOOL[sid]
+            row=dict(targets=targets,user=sub,mime=spool['mime'],sha256=hashlib.sha256(spool['data']).hexdigest(),bytes=len(spool['data']))
+            if args.wallet_only or args.text_only:row['filename']=spool['filename']
+            status,body=original_send(sid,targets,sub);row.update(status=status,results=[r['result'] for r in body.get('receipts',[])])
+            with lock:state['uploads'].append(row)
+            return status,body
+        def post(h):
+            if urlsplit(h.path).path=='/_hmc/api/ingest':
+                with lock:state['ingress']+=1
+            return original_post(h)
+        mock.H.do_GET=get;mock.hmc_send=send;mock.H.do_POST=post
+    report=dict(revision=cmd(['git','-C',str(ROOT),'rev-parse','HEAD']),dirty=bool(cmd(['git','-C',str(ROOT),'status','--porcelain'])),device=device,passed=False)
+    try:
+        subprocess.run(['xcrun','simctl','boot',device],check=True);subprocess.run(['xcrun','simctl','bootstatus',device,'-b'],check=True,stdout=subprocess.DEVNULL)
+        subprocess.run(['xcrun','simctl','ui',device,'appearance','dark' if args.large else 'light'],check=True)
+        helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'));products=args.runner.resolve()/'Build/Products'
+        config=helpers['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()),products)
+        target=list(helpers['xctestrun_targets'](config))[0];target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app')
+        fixture=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))
+        with fixture['start'](ROOT,out,'three',configure=configure) as (origin,_):
+            target.setdefault('TestingEnvironmentVariables',{}).update(HM_DIRECTED_PORT=origin.rsplit(':',1)[1],HM_DIRECTED_LARGE='1' if args.large else '0')
+            path=out/'share.xctestrun';path.write_bytes(plistlib.dumps(config))
+            tests = 'HMobilePinchUITests/DirectedShareChecks'
+            wallet_tests = ['testWalletFileRepresentation', 'testWalletDestinationAndMixedSelection']
+            text_test = 'testSystemShareSheetSendsText'
+            if args.wallet_only or args.text_only:
+                selection = [f'-only-testing:{tests}/{test}' for test in (wallet_tests if args.wallet_only else [text_test])]
+            else:
+                selection = [f'-only-testing:{tests}', *[f'-skip-testing:{tests}/{test}' for test in [*wallet_tests, text_test]]]
+            with (out/'test.log').open('w') as log:r=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+device,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never',*selection,'-resultBundlePath',str(out/'share.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+        scenarios.append(copy.deepcopy(state));cases=dict(re.findall(r"Test Case '-\[HMobilePinchUITests.DirectedShareChecks (\w+)\]' (passed|failed)",(out/'test.log').read_text()))
+        bymode={s['mode']:s['uploads'] for s in scenarios};expected={'cancel':[],'mixed':[],'explicit':[dict(app='demo',hint='note')],'automatic':'auto','closing':[dict(app='demo')], 'remember-demo':[dict(app='demo')], 'remembered-demo':[dict(app='demo')], 'incompatible':[], 'removed':[], 'remember-auto':'auto', 'next-auto':[dict(app='demo')], 'bob':'auto', 'failure':[]}
+        oracle=set(bymode)==set(expected) and all(s['ingress']==(0 if s['mode'] in ('cancel','mixed','incompatible','removed','failure') else 1) for s in scenarios)
+        for mode,rows in bymode.items():
+            if mode in ('cancel','mixed','incompatible','removed','failure'):oracle=oracle and rows==[]
+            elif mode in expected:oracle=oracle and len(rows)==1 and rows[0]==dict(targets=expected[mode],user='bob' if mode=='bob' else 'alice',mime='application/pdf',sha256=hashlib.sha256(blob).hexdigest(),bytes=len(blob),status=200,results=rows[0]['results']) and rows[0]['results'] in (['delivered'],['duplicate'])
+        if args.wallet_only:
+            payload = b'Invented Wallet pass fixture'
+            first = bymode.get('wallet-first', [])
+            oracle = (set(bymode) == {'wallet-first','wallet-repeat','wallet-mixed'} and len(first) == 1
+                      and not bymode['wallet-repeat'] and not bymode['wallet-mixed']
+                      and first[0]['mime'] == 'application/vnd.apple.pkpass'
+                      and first[0]['filename'] == 'Invented-boarding-pass.pkpass'
+                      and first[0]['sha256'] == hashlib.sha256(payload).hexdigest()
+                      and first[0]['targets'] == [{'app':'demo'}] and first[0]['status'] == 200
+                      and first[0]['results'] in (['delivered'],['duplicate']))
+        if args.text_only:
+            payload = 'Invented schedule · Zürich\n09:15 — Train 🚆\n17:00 — Arrival\n'.encode()
+            oracle = (set(bymode) == {'text-share'} and scenarios[0]['ingress'] == 1 and bymode['text-share'] == [
+                dict(targets=[{'app': 'demo'}], user='alice', mime='text/plain', filename='Shared text.txt',
+                     sha256=hashlib.sha256(payload).hexdigest(), bytes=len(payload), status=200, results=['delivered'])])
+        report.update(cases=cases,requests=bool(oracle),scenarios=scenarios,exitCode=r.returncode)
+        expected_cases = 1 if args.text_only else 2 if args.wallet_only else 8
+        report['passed']=not report['dirty'] and r.returncode==0 and len(cases)==expected_cases and all(v=='passed' for v in cases.values()) and bool(oracle)
+        print(json.dumps(dict(passed=report['passed'],cases=cases,requests=oracle)))
+    finally:
+        (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+        subprocess.run(['xcrun','simctl','shutdown',device],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    return 0 if report['passed'] else 1
+if __name__=='__main__':raise SystemExit(main())

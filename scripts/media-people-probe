@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Native People with invented paged public data and independent writes/filter capture."""
+import argparse, copy, hashlib, json, pathlib, plistlib, re, runpy, subprocess
+from urllib.parse import urlsplit, parse_qs
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", required=True, type=pathlib.Path)
+    p.add_argument("--runner", required=True, type=pathlib.Path)
+    p.add_argument("--large", action="store_true")
+    p.add_argument("--device", default=DEVICE)
+    p.add_argument("--expired", action="store_true")
+    p.add_argument("--merge", action="store_true", help="declare hmedia#272's merge: search, suggestions, merge (hmobile#268)")
+    args = p.parse_args(); out = args.output.resolve(); out.mkdir()
+    reads, writes = [], []
+    login_attempts = []
+    persons = [{"id": "a", "name": "Alex", "count": 2, "face": "api/v1/pinchthumb/1.png"},
+               {"id": "b", "name": "Bea", "count": 1, "face": "api/v1/pinchthumb/2.png"},
+               {"id": "c", "name": "", "count": 2, "face": "api/v1/pinchthumb/3.png"}]
+    before = copy.deepcopy(persons)
+    photos = [{"id": "p"+str(i), "caption": "Invented photograph "+str(i),
+               "image": "api/v1/pinchthumb/"+str(i)+".png", "taken": "2026-01-0"+str(i),
+               "who": ["hm://hmfoto/person/"+person for person in people]}
+              for i, people in [(1,["a"]),(2,["c"]),(3,["a","c"]),(4,["b"])]]
+    def configure(mock):
+        mock.DEMO_CONTRACT.update(app="hmfoto", name="HMFoto")
+        photo = mock.DEMO_VIEWS["entities"][0]
+        photo["title"] = {"en": "Photographs"}
+        photo["list"] = {"path": "api/hm/items", "page": "none", "filters": [{"key": "who"}]}
+        photo["detail"] = {"path": "api/hm/items/{id}"}
+        photo["fields"] = [f for f in photo["fields"] if f["key"] in ("caption","image","taken")]
+        photo["fields"].append({"key":"who","type":"ref","many":True,"of":"person","label":{"en":"People"}})
+        photo["layouts"] = ["gallery"]; photo["actions"] = []
+        people = json.loads((ROOT/"Tests/Fixtures/media-people-entity.json").read_text())
+        if args.merge:
+            people.setdefault("actions", []).append({"id": "merge", "label": {"en": "Same person as"}, "method": "POST",
+                "path": "api/hm/people/{id}/merge", "form": [{"key": "into", "type": "item", "of": "person", "label": "Person"}]})
+        mock.DEMO_VIEWS["entities"] = [photo, people]
+        mock.DEMO_VIEWS["theme"] = {"scheme": "dark" if args.large else "light"}
+        original_get, original_patch = mock.H.do_GET, mock.H.do_PATCH
+        def get(h):
+            url = urlsplit(h.path); path = url.path; q = parse_qs(url.query)
+            if not path.startswith("/demo/api/hm/"): return original_get(h)
+            if not h.identity(): return h.send(401, {"error":"unauthenticated"})
+            reads.append(h.path)
+            if path == "/demo/api/hm/people":
+                if args.expired: return h.send(401,{"error":"Invented expired session"})
+                if q.get("after") == ["people-tail"]: return h.send(200, {"items":persons[2:],"next":None})
+                if "after" in q: return h.send(400, {"error":"unknown People cursor"})
+                return h.send(200, {"items":persons[:2],"next":"people-tail"})
+            if path.startswith("/demo/api/hm/people/"):
+                item = next((x for x in persons if x["id"] == path.rsplit("/",1)[-1]),None)
+                return h.send(200,item) if item else h.send(404,{"error":"not found"})
+            if path == "/demo/api/hm/items":
+                rows = photos
+                if "who" in q:
+                    person = q["who"][0]
+                    if person not in {x["id"] for x in persons}: return h.send(404,{"error":"unknown person"})
+                    rows = [x for x in photos if "hm://hmfoto/person/"+person in x["who"]]
+                return h.send(200,{"items":rows,"next":None})
+            if path.startswith("/demo/api/hm/items/"):
+                item = next((x for x in photos if x["id"] == path.rsplit("/",1)[-1]),None)
+                return h.send(200,item) if item else h.send(404,{"error":"not found"})
+            return original_get(h)
+        def patch(h):
+            if not h.path.startswith("/demo/api/hm/people/"): return original_patch(h)
+            if not h.identity(): return h.send(401,{"error":"unauthenticated"})
+            body = h.body(); writes.append({"method":"PATCH","path":h.path,"body":body})
+            item = next((x for x in persons if x["id"] == h.path.rsplit("/",1)[-1]),None)
+            if not item: return h.send(404,{"error":"not found"})
+            if set(body) != {"name"} or not isinstance(body["name"],str): return h.send(400,{"error":"name only"})
+            if body["name"] == "Rejected": return h.send(400,{"error":"Invented name refused"})
+            item["name"] = body["name"]; return h.send(200,item)
+        mock.H.do_GET, mock.H.do_PATCH = get, patch
+        for method in ("do_POST", "do_PUT", "do_DELETE"):
+            original = getattr(mock.H,method)
+            def record(h, method=method, original=original):
+                if method == "do_POST" and h.path == "/_hmc/api/login":
+                    login_attempts.append(True)
+                    # DEBUG probe launches auto-sign in again when the session expires.
+                    # Refuse that retry so the real sign-in screen remains observable.
+                    if args.expired and len(login_attempts)>1:
+                        h.body(); return h.send(401,{"error":"Invented account requires sign-in"})
+                m = re.fullmatch(r"/demo/api/hm/people/(\w+)/merge", h.path)
+                if method == "do_POST" and m and args.merge:
+                    if not h.identity(): return h.send(401,{"error":"unauthenticated"})
+                    body = h.body(); writes.append({"method":"POST","path":h.path,"body":body})
+                    src = next((x for x in persons if x["id"] == m.group(1)),None)
+                    into = next((x for x in persons if x["id"] == body.get("into")),None)
+                    if not src or not into or src is into: return h.send(400,{"detail":"Invented merge refused"})
+                    into["count"] += src["count"]; persons.remove(src); return h.send(200,into)
+                if h.path not in ("/_hmc/api/login","/_hmc/api/refresh","/_hmc/api/logout"):
+                    writes.append({"method":method[3:],"path":h.path})
+                return original(h)
+            setattr(mock.H,method,record)
+    start = runpy.run_path(str(ROOT/"scripts/pinch-fixture.py"))["start"]
+    helpers = runpy.run_path(str(ROOT/"scripts/pinch-probe"))
+    with start(ROOT,out,"three",configure=configure) as (origin,_):
+        products = args.runner.resolve()/"Build/Products"
+        cfg = helpers["expand_testroot"](plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes()),products)
+        target = list(helpers["xctestrun_targets"](cfg))[0]
+        target.setdefault("TestingEnvironmentVariables",{}).update(HM_PEOPLE_PORT=origin.rsplit(":",1)[1],HM_PEOPLE_LARGE="1" if args.large else "0")
+        target["UITargetAppPath"] = str(products/"Debug-iphonesimulator/HMobile.app")
+        run = out/"people.xctestrun"; run.write_bytes(plistlib.dumps(cfg))
+        for cmd in [["uninstall",args.device,"com.arzumani.hmobile"],["install",args.device,target["UITargetAppPath"]],["privacy",args.device,"revoke","photos","com.arzumani.hmobile"]]:
+            subprocess.run(["xcrun","simctl",*cmd],stdout=subprocess.DEVNULL,check=cmd[0]!="uninstall")
+        with (out/"test.log").open("w") as log:
+            r = subprocess.run(["xcodebuild","test-without-building","-xctestrun",str(run),"-destination","platform=iOS Simulator,id="+args.device,
+                "-parallel-testing-enabled","NO","-collect-test-diagnostics","never","-only-testing:HMobilePinchUITests/MediaPeopleChecks/" + ("testExpiredPeopleSessionReturnsToSignIn" if args.expired else "testSearchSuggestionAndMerge" if args.merge else "testNamesRefusalScopedPhotosAndViewerChips"),
+                "-resultBundlePath",str(out/"people.xcresult")],stdout=log,stderr=subprocess.STDOUT)
+        cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.MediaPeopleChecks (\w+)\]' (passed|failed)",(out/"test.log").read_text()))
+        expected = [{"method":"PATCH","path":"/demo/api/hm/people/c","body":{"name":name}} for name in ["Rejected","Mara"]]
+        scoped = [parse_qs(urlsplit(path).query).get("who") for path in reads if urlsplit(path).path == "/demo/api/hm/items" and "who" in parse_qs(urlsplit(path).query)]
+        exact = writes == expected and persons[:2] == before[:2] and persons[2] == dict(before[2],name="Mara")
+        exact = exact and len(scoped)>=3 and all(who==["c"] for who in scoped) and any("after=people-tail" in path for path in reads)
+        expected_case = "testNamesRefusalScopedPhotosAndViewerChips"
+        if args.expired:
+            expected_case = "testExpiredPeopleSessionReturnsToSignIn"
+            exact = not writes and persons == before and any(urlsplit(path).path == "/demo/api/hm/people" for path in reads)
+        if args.merge:
+            expected_case = "testSearchSuggestionAndMerge"
+            exact = writes == [{"method":"PATCH","path":"/demo/api/hm/people/c","body":{"name":"Bea"}},
+                               {"method":"POST","path":"/demo/api/hm/people/c/merge","body":{"into":"b"}}]
+            exact = exact and [x["id"] for x in persons] == ["a","b"] and persons[1]["count"] == 3
+        report = {"revision":subprocess.check_output(["git","rev-parse","HEAD"],cwd=ROOT,text=True).strip(),
+            "dirty":bool(subprocess.check_output(["git","status","--porcelain"],cwd=ROOT).strip()),"testExitCode":r.returncode,
+            "appSHA256":hashlib.sha256((products/"Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib").read_bytes()).hexdigest(),
+            "cases":cases,"reads":reads,"writes":writes,"exactRequests":exact}
+        report["passed"] = not report["dirty"] and r.returncode==0 and cases=={expected_case:"passed"} and exact
+        (out/"report.json").write_text(json.dumps(report,indent=2)+"\n")
+        print(json.dumps({k:report[k] for k in ("revision","dirty","cases","exactRequests","passed")}))
+        return 0 if report["passed"] else 1
+
+if __name__ == "__main__": raise SystemExit(main())

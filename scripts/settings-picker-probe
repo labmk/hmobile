@@ -1,0 +1,244 @@
+#!/usr/bin/env python3
+"""Native declared enum pickers, exact writes and default selection over invented data."""
+import argparse
+import copy
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+HOME_CASES = {"testHomeMarkerViewport"}
+CASES = HOME_CASES
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", type=pathlib.Path, required=True)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--only", choices=sorted(CASES))
+    parser.add_argument("--appearance", choices=["light", "dark"], default="light")
+    parser.add_argument("--large", action="store_true")
+    args = parser.parse_args(); out = args.output.resolve(); out.mkdir()
+    # Each story owns different initial configuration and permission/capability fixtures.
+    # A default run must isolate them rather than launching all cases against one mixed server.
+    if args.only is None:
+        runs = []
+        for case in sorted(CASES):
+            target = out / case
+            command = [sys.executable, __file__, "--runner", str(args.runner), "--output", str(target),
+                       "--only", case, "--appearance", args.appearance] + (["--large"] if args.large else [])
+            result = subprocess.run(command)
+            report = json.loads((target / "report.json").read_text()) if (target / "report.json").exists() else {}
+            runs.append({"case": case, "passed": result.returncode == 0 and report.get("passed") is True,
+                         "report": str(target / "report.json")})
+            if not runs[-1]["passed"]: break
+        passed = len(runs) == len(CASES) and all(run["passed"] for run in runs)
+        (out / "report.json").write_text(json.dumps({"passed": passed, "runs": runs}, indent=2) + "\n")
+        return 0 if passed else 1
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    attempts, reads, states = [], [], {}
+    states["blocklist"] = {"days": ["sat", "sun"], "sites": []}
+    refused = []
+    city_requests = []
+    location_values = {"location_country": "", "location_city": "", "location_zip": "", "location_address": "",
+                       "timezone": "", "ai_currency": "EUR", "ai_kwh_price": "0.2000", "ai_kwh_price_as_of": "2026-10-05"}
+    location_fields = {
+        "location_country": {"type": "enum", "label": "Country", "choices": ["", "DE", "ES"],
+                             "choices_labels": {"DE": "Germany", "ES": "Spain"}},
+        "location_city": {"label": "City", "depends_on": "location_country",
+                          "choices_url": "/_hmc/api/geo/cities?country={location_country}"},
+        "timezone": {"label": "Timezone"},
+        "location_zip": {"label": "Postcode", "depends_on": "location_city"},
+        "location_address": {"label": "Full address", "depends_on": "location_zip"},
+        "ai_currency": {"type": "enum", "label": "Currency", "choices": ["EUR", "USD"]},
+        "ai_kwh_price": {"label": "Electricity price", "action": {"label": "Ask AI", "url": "/_hmc/api/settings/kwh-price/ask",
+                          "sends": ["location_country", "location_city", "location_zip", "ai_currency"]}},
+        "ai_kwh_price_as_of": {"label": "Price as of", "layer": "deploy"},
+    }
+    if args.only == "testHomeLocationPinMap":
+        location_values.update(location_country="DE", location_city="Berlin", location_zip="10000", location_lat="", location_lon="")
+        for key, label in [("location_lat", "Pin latitude"), ("location_lon", "Pin longitude")]:
+            location_fields[key] = {"label": label, "depends_on": "location_city"}
+    location_schema = {"schema": "hm-settings/1", "settings": [
+        {"key": key, "type": "string", "layer": "instance", **({"group": "location"} if key != "timezone" else {}), **field}
+        for key, field in location_fields.items()]}
+    def location_config():
+        return {"values": {key: {"owner": "hmc", "value": value} for key, value in location_values.items()}}
+
+    schema = {"schema": "hm-settings/1", "settings": [
+        {"key": "space_auto", "layer": "instance", "type": "enum", "choices": ["off", "daily", "weekly"], "label": "Automatic cleanup"},
+        {"key": "space_journal_max", "layer": "instance", "type": "enum", "choices": ["256M", "500M", "1G", "2G", "4G", "750M"], "label": "Journal limit"},
+        {"key": "routing_default_app", "layer": "instance", "type": "enum", "choices": ["", "demo"], "label": "Default target"}]}
+    states["values"] = {k: {"value": v, "owner": "app"} for k, v in {"space_auto": "off", "space_journal_max": "750M", "routing_default_app": ""}.items()}
+
+    def configure(mock):
+        mock.HMC_PEOPLE["limit"] = dict(mock.HMC_PEOPLE["alice"], handle="limit", display="Limit")
+        mock.USERS["limit"] = "limit-pass"
+        if args.only in HOME_CASES:
+            mock.HMC_CONTRACT = "1.36"
+            mock.MOCK_HOME = {"precision": "city", "lat": 52.5, "lon": 13.4, "radius_m": 8000, "country": "DE", "city": "Berlin", "timezone": "Europe/Berlin"}
+        if args.only == "testHomeLocationReferenceReadonly":
+            schema["settings"].append({"key": "home", "type": "location", "layer": "instance", "ref": "hm/location", "label": "Home"})
+            states["values"]["home"] = {"value": mock.MOCK_HOME, "owner": "hmc", "ref": "hm/location"}
+        if args.only == "testHomeMarkerViewport":
+            photo = mock.DEMO_VIEWS["entities"][0]
+            photo["layouts"] = ["gallery", "map"]
+            photo["fields"].append({"key": "at", "type": "geo", "role": "geo"})
+            for item in mock.DEMO_CONTENT["photo"]: item["at"] = {"lat": 52.5, "lon": 13.4}
+        original_get = mock.H.do_GET
+        def get(handler):
+            if handler.path.startswith("/_probe/home/"):
+                mock.MOCK_HOME["lon"] = 80 if handler.path.endswith("outside") else 13.4
+                return handler.send(200, {})
+            if handler.path == "/_hmc/api/location": reads.append("location")
+            return original_get(handler)
+        mock.H.do_GET = get
+        original = mock.hmc_person_api
+        def person(method, path, who, body, raw=b"", q=None):
+            route = path[len("/_hmc/api/"):]
+            if method == "GET": reads.append(route)
+            if args.only in (None, "testLocationSettings", "testHomeLocationPinMap") and route in (
+                    "settings/schema", "settings/config", "geo/cities", "settings/kwh-price/ask"):
+                if not mock.HMC_PEOPLE[who["sub"]]["is_admin"]: return 404, {"error": "Not found"}
+                if route == "settings/schema" and method == "GET": return 200, location_schema
+                if route == "geo/cities" and method == "GET":
+                    city_requests.append(q)
+                    if q != {"country": "DE"}: return 400, {"error": "Unexpected country"}
+                    return 200, {"choices": [
+                        {"value": "Berlin", "at": [52.5, 13.4], "fills": {"timezone": "Europe/Berlin", "ai_kwh_price_as_of": "unexpected"}},
+                        {"value": "Munich", "at": [48.137, 11.575], "fills": {"timezone": "Europe/Berlin"}},
+                    ]}
+                if route == "settings/kwh-price/ask" and method == "POST":
+                    attempts.append({"route": route, "body": body})
+                    if sum(entry["route"] == route for entry in attempts) == 1:
+                        return 503, {"error": "Invented model unavailable"}
+                    return 200, {"value": "0.3910", "note": "Invented estimate"}
+                if route == "settings/config":
+                    if method == "GET": return 200, location_config()
+                    if method == "PUT":
+                        attempts.append({"route": route, "body": body})
+                        if "ai_kwh_price_as_of" in body: return 400, {"error": "Read only"}
+                        for key, entry in body.items(): location_values[key] = entry["value"]
+                        if args.only == "testHomeLocationPinMap":
+                            pinned = bool(location_values["location_lat"])
+                            mock.MOCK_HOME.update(precision="postcode" if pinned else "city", radius_m=2000 if pinned else 8000,
+                                lat=float(location_values["location_lat"]) if pinned else 52.5,
+                                lon=float(location_values["location_lon"]) if pinned else 13.4)
+                        return 200, location_config()
+            if route == "registry/demo/blocklist":
+                if method == "GET": return 200, {"values": {"days": ["sat", "sun"], "sites": []} if who["sub"] == "limit" else copy.deepcopy(states["blocklist"])}
+                attempts.append({"route": route, "body": body})
+                if body == {"days": ["sun"], "sites": ["first.test", "second.test"]} and not refused:
+                    refused.append(True); return 400, {"error": "Invented refusal"}
+                if not isinstance(body.get("days"), list) or body["days"] != [x for x in ["sat", "sun"] if x in body["days"]]: return 400, {"error": "Invalid days"}
+                if not isinstance(body.get("sites"), list) or len(body["sites"]) > 2 or any(not isinstance(x, str) or not x.strip() or x != x.strip() or "\n" in x or "\r" in x for x in body["sites"]): return 400, {"error": "Invalid sites"}
+                states["blocklist"] = copy.deepcopy(body); return 200, {"values": copy.deepcopy(body)}
+            if route == "registry/demo/settings/schema" and method == "GET": return 200, schema
+            if route == "registry/demo/settings/config":
+                if method == "GET": return 200, copy.deepcopy(states)
+                attempts.append({"route": route, "body": body})
+                for k, v in body.items(): states["values"][k] = {"value": v["value"], "owner": "app"}
+                return 200, copy.deepcopy(states)
+            if route == "menu/apps/demo" and method == "GET":
+                nodes = mock.hmc_menu_app_nodes("demo")
+                for n in nodes:
+                    if n["id"].endswith("/blocklist"):
+                        n["form"][0]["choices"] = ["sat", "sun"]
+                        n["form"][1]["max"] = 2
+                nodes.insert(0, {"id": "apps/hm/demo/future", "title": {"en": "Future input"}, "kind": "form", "submit": {"method": "POST", "path": "ops/apps/{app}/future"}, "form": [{"key": "unknown", "type": "future", "label": "Unknown"}]})
+                for key, type in [("picker-update", "enum"), ("string-update", "string")]:
+                    field = {"key": "tag", "type": type, "label": "Tag"}
+                    if type == "enum": field.update(choices=["v-next", "v-old"], default="v-next")
+                    nodes.insert(0, {"id": "apps/hm/demo/" + key, "title": {"en": key}, "kind": "form", "submit": {"method": "POST", "path": "ops/apps/{app}/picker"}, "form": [field]})
+                return 200, {"children": nodes}
+            if route == "ops/apps/demo/picker" and method == "POST":
+                attempts.append({"route": route, "body": body}); return 200, {}
+            return original(method, path, who, body, raw, q)
+        mock.hmc_person_api = person
+        original_dispatch = mock.H.person_api
+        def dispatch(handler, method):
+            path = handler.path.split("?")[0]
+            if path != "/_hmc/api/geo/cities": return original_dispatch(handler, method)
+            who = handler.identity()
+            if not who:
+                handler.send(401, {"error": "Unauthenticated"})
+            else:
+                handler.send(*person(method, path, who, {}, q=handler.query()))
+            return True
+        mock.H.person_api = dispatch
+
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    with start(ROOT, out, "three", configure=configure) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"; app = products / "Debug-iphonesimulator/HMobile.app"
+        config_run = helpers["expand_testroot"](plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes()), products)
+        target = list(helpers["xctestrun_targets"](config_run))[0]
+        target.setdefault("TestingEnvironmentVariables", {})["HM_PICKER_PORT"] = origin.rsplit(":", 1)[1]
+        target["TestingEnvironmentVariables"]["HM_PICKER_LARGE"] = "1" if args.large else "0"
+        target["UITargetAppPath"] = str(app)
+        run = out / "pickers.xctestrun"; run.write_bytes(plistlib.dumps(config_run))
+        appearance = subprocess.check_output(["xcrun", "simctl", "ui", DEVICE, "appearance"], text=True).strip()
+        subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", args.appearance], check=True)
+        try:
+            for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, str(app)], ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+                subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+            with (out / "test.log").open("w") as log:
+                result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run), "-destination", "platform=iOS Simulator,id=" + DEVICE,
+                    "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "-only-testing:HMobilePinchUITests/SettingsPickerChecks" + ("/" + args.only if args.only else ""),
+                    "-resultBundlePath", str(out / "pickers.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        finally:
+            if appearance in ["light", "dark"]: subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", appearance], check=True)
+    cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.SettingsPickerChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text()))
+    expected = {args.only} if args.only else CASES
+    price_body = {"location_country": "DE", "location_city": "Berlin", "location_zip": "10000", "ai_currency": "EUR"}
+    wanted = {"testLocationSettings": [
+        {"route": "settings/kwh-price/ask", "body": price_body},
+        {"route": "settings/kwh-price/ask", "body": price_body},
+        {"route": "settings/config", "body": {key: {"value": value} for key, value in {
+            "location_country": "DE", "location_city": "Berlin", "location_zip": "10000", "location_address": "1 Example Road",
+            "timezone": "Europe/Paris", "ai_kwh_price": "0.39107"}.items()}},
+        {"route": "settings/config", "body": {key: {"value": ""} for key in [
+            "location_country", "location_city", "location_zip", "location_address"]}}],
+        "testSettingsPickersSaveAndReopen": [
+        {"route": "registry/demo/settings/config", "body": {"space_auto": {"value": "weekly"}, "routing_default_app": {"value": "demo"}}},
+        {"route": "registry/demo/settings/config", "body": {"routing_default_app": {"value": ""}}}],
+        "testMenuEnumDefaultAndStringFallback": [{"route": "ops/apps/demo/picker", "body": {"tag": "v-next"}}],
+        "testCatalogueArraysRetainCancelAndRetry": [
+            {"route": "registry/demo/blocklist", "body": {"days": ["sat", "sun"], "sites": []}},
+            {"route": "registry/demo/blocklist", "body": {"days": ["sun"], "sites": ["first.test", "second.test"]}},
+            {"route": "registry/demo/blocklist", "body": {"days": ["sun"], "sites": ["first.test", "second.test"]}},
+            {"route": "registry/demo/blocklist", "body": {"days": [], "sites": []}}],
+        "testCatalogueLineLimitAndUnknownInput": []}
+    wanted.update(testHomeLocationReferenceReadonly=[{"route": "registry/demo/settings/config", "body": {"space_auto": {"value": "weekly"}}}], testHomeMarkerViewport=[], testHomeLocationPinMap=[])
+    exact = [v for case in sorted(expected) for v in wanted[case]]
+    home_pin_valid = False
+    if args.only == "testHomeLocationPinMap" and len(attempts) == 2:
+        first, second = attempts
+        coords = first["body"]
+        home_pin_valid = (first["route"] == second["route"] == "settings/config" and set(coords) == {"location_lat", "location_lon"}
+            and all(re.fullmatch(r"-?\d+\.\d{6}", x.get("value", "")) for x in coords.values())
+            and 52.3 < float(coords["location_lat"]["value"]) < 52.7 and 13.2 < float(coords["location_lon"]["value"]) < 13.7
+            and second["body"] == {"location_lat": {"value": ""}, "location_lon": {"value": ""}})
+    cities_ok = (all(q == {"country": "DE"} for q in city_requests) and bool(city_requests)) if args.only == "testHomeLocationPinMap" else city_requests == ([{"country": "DE"}] if "testLocationSettings" in expected else [])
+    key = lambda value: json.dumps(value, sort_keys=True)
+    installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+    digest = lambda path: hashlib.sha256((path / "HMobile.debug.dylib").read_bytes()).hexdigest()
+    report = {"revision": revision, "finalRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+              "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()), "cases": cases, "appearance": args.appearance,
+              "attempts": attempts, "reads": reads, "states": states, "cityRequests": city_requests,
+              "exactCityRequests": cities_ok, "exactWrites": home_pin_valid if args.only == "testHomeLocationPinMap" else sorted(attempts, key=key) == sorted(exact, key=key),
+              "appSHA256": digest(app), "installedAppSHA256": digest(installed), "exitCode": result.returncode}
+    report["passed"] = (not report["dirty"] and revision == report["finalRevision"] and set(cases) == expected and all(v == "passed" for v in cases.values())
+        and result.returncode == 0 and report["exactWrites"] and report["exactCityRequests"] and digest(app) == digest(installed))
+    (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({k: report[k] for k in ["revision", "cases", "exactWrites", "appSHA256", "installedAppSHA256", "passed"]}))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__": raise SystemExit(main())

@@ -1,0 +1,204 @@
+#!/usr/bin/env python3
+"""Media/trip parity and Live Photo reconstruction using invented loopback state."""
+import argparse, hashlib, json, pathlib, plistlib, re, runpy, subprocess, sqlite3, time
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+def meme_maker(mock, png, out, writes, reads, made):
+    """HMeme's api/create/ (hmedia backend/app/api/create.py), with invented backgrounds."""
+    import base64
+    original_get, original_post = mock.H.do_GET, mock.H.do_POST
+    def field(body, name):
+        return body.split(('name="' + name + '"').encode(), 1)[1].split(b"\r\n\r\n", 1)[1].split(b"\r\n--", 1)[0]
+    def get(h):
+        path, _, query = h.path.partition("?")
+        if path.startswith("/__meme/"):   # another site's picture: no token is asked for or expected
+            assert not h.headers.get("Authorization")
+            return h.send(200, png(300, 240, int(path.rsplit("/", 1)[1].split(".")[0])), "image/png")
+        if not path.startswith("/demo/api/create/"): return original_get(h)
+        if not h.identity(): return h.send(401, {"error": "unauthenticated"})
+        reads.append(h.path)
+        mine = {"kind": "mine", "id": 7, "name": "Our own", "keywords": "", "url": "/api/create/templates/7/file", "can_delete": True}
+        if path.endswith("/templates"): return h.send(200, {"templates": [mine]})
+        if path.endswith("/templates/7/file"): return h.send(200, png(300, 300, 7), "image/png")
+        site = "http://" + h.headers["Host"] + "/__meme/"
+        found = [{"kind": "colour", "name": "white", "colour": "#ffffff"}, mine] if not query else []
+        found += [{"kind": "template", "name": "Invented template " + str(i), "url": site + str(i) + ".png"} for i in range(1, 9 if not query else 3)]
+        found += [{"kind": "photo", "name": "Invented photo", "url": site + "20.png", "thumb": site + "20.png", "licence": "BY-SA", "creator": "Nobody"}]
+        return h.send(200, {"backgrounds": found, "sources": []})
+    def post(h):
+        if not h.path.startswith("/demo/api/create/"): return original_post(h)
+        if not h.identity(): return h.send(401, {"error": "unauthenticated"})
+        body = h.rfile.read(int(h.headers["Content-Length"]))
+        if h.path.endswith("/background"):
+            link = field(body, "url").decode()
+            writes.append({"method": "POST", "path": h.path})
+            if "/__meme/" not in link: return h.send(400, {"detail": "That link is not an image."})
+            return h.send(200, {"data_url": "data:image/png;base64," + base64.b64encode(png(600, 480, 5)).decode()})
+        picture = field(body, "file")
+        made.append({"caption": field(body, "caption").decode(), "width": int.from_bytes(picture[16:20], "big"), "height": int.from_bytes(picture[20:24], "big")})
+        (out / ("made-" + str(len(made)) + ".png")).write_bytes(picture)
+        writes.append({"method": "POST", "path": h.path})
+        return h.send(200, {"id": 300 + len(made), "duplicate": False, "message": "Saved"})
+    original_patch = mock.H.do_PATCH
+    def patch(h):
+        row = next((r for r in mock.DEMO_CONTENT["meme"] if h.path == "/demo/api/hm/items/" + r["id"]), None)
+        if row is None: return original_patch(h)
+        if not h.identity(): return h.send(401, {"error": "unauthenticated"})
+        writes.append({"method": "PATCH", "path": h.path})
+        row.update(h.body())
+        return h.send(200, row)
+    mock.H.do_GET, mock.H.do_POST, mock.H.do_PATCH = get, post, patch
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--app", choices=["hmeme", "hmtrip", "live-save", "save-flow"], required=True)
+    p.add_argument("--output", type=pathlib.Path, required=True)
+    p.add_argument("--runner", type=pathlib.Path, required=True)
+    p.add_argument("--appearance", choices=["light", "dark"], default="light", help="HMTrip declared appearance")
+    p.add_argument("--large", action="store_true", help="HMeme at the largest text")
+    p.add_argument("--device", default=DEVICE)
+    args = p.parse_args()
+    trip_cases = ["testDarkCards"] if args.appearance == "dark" else ["testConnectedCardsAndDocumentRetry", "testCreateCancelAndLargeText", "testTimelineOnlySwitchTripAndOpenRecord"]
+    out = args.output.resolve(); out.mkdir()
+    writes, reads, made = [], [], []
+    downloads = {}
+    media = pathlib.Path.home() / ("Library/Developer/CoreSimulator/Devices/" + args.device + "/data/Media")
+    def library():
+        connection = sqlite3.connect((media / "PhotoData/Photos.sqlite").as_uri() + "?mode=ro", uri=True)
+        connection.row_factory = sqlite3.Row
+        try: return {row["Z_PK"]: dict(row) for row in connection.execute("SELECT Z_PK,ZKIND,ZKINDSUBTYPE,ZPLAYBACKSTYLE,ZFILENAME FROM ZASSET")}
+        finally: connection.close()
+    before = library() if args.app == "save-flow" else {}
+    def configure(mock):
+        if args.app == "live-save": return
+        if args.app == "save-flow":
+            mock.DEMO_CONTRACT.update(app="hmfoto", name="HMFoto")
+            photo = mock.DEMO_VIEWS["entities"][0]
+            photo["fields"] += [{"key":"original","type":"image","label":{"en":"Original"}}, {"key":"motion","type":"video","label":{"en":"Motion"}}]
+            photo["layouts"] = ["gallery"]
+            photo["list"]["page"] = "none"
+            photo["actions"] = []
+            mock.DEMO_CONTENT["photo"] = [dict(mock.DEMO_CONTENT["photo"][0], original="api/v1/save-still.jpg", motion="api/v1/save-motion.mov")]
+            data = (ROOT / "App/HMobilePinchUITests/LiveShareFixtures/Invented.jpg").read_bytes()
+            # Remove APP1 only; leave the JPEG's compressed image stream untouched, as a
+            # server-converted still without MakerApple/EXIF (the real #77 failure shape).
+            jpeg, position = data[:2], 2
+            while position < len(data):
+                if data[position+1] == 0xda:
+                    jpeg += data[position:]; break
+                length = int.from_bytes(data[position+2:position+4], "big")
+                if data[position+1] != 0xe1: jpeg += data[position:position+length+2]
+                position += length+2
+            downloads.update({"/demo/api/v1/save-still.jpg":(jpeg,"image/jpeg","Invented.jpg"),
+                "/demo/api/v1/save-motion.mov":((ROOT/"App/HMobilePinchUITests/LiveShareFixtures/Invented.mov").read_bytes(),"video/quicktime","Invented.mov")})
+            return
+        document = json.loads((ROOT / ("docs/fixtures/" + args.app + "-parity.json")).read_text())
+        mock.DEMO_CONTRACT.update(app=args.app, name={"hmeme":"HMeme","hmtrip":"HMTrip"}[args.app])
+        mock.DEMO_VIEWS.clear(); mock.DEMO_VIEWS.update(document)
+        mock.DEMO_PATHS = {e["list"]["path"]: e for e in document["entities"]}
+        if args.app == "hmtrip":
+            mock.DEMO_VIEWS["theme"] = {"scheme": args.appearance}
+            mock.DEMO_CONTENT.update(json.loads((ROOT / "docs/fixtures/hmtrip-journey.json").read_text()))
+        else:
+            mock.DEMO_VIEWS["theme"] = {"accent": "#ff543a"}
+            mock.DEMO_CONTENT["meme"] = [{"id":"p"+str(i),"name":"Pattern "+str(i),
+                "picture":"api/v1/pinchthumb/"+str(i)+".png", "file":"api/v1/pinchthumb/"+str(i)+".png",
+                "favorite":i in [1,3], "lang":"ru" if i % 2 else "en",
+                "taken":str(2026 - i // 100) + "-" + str(12 - i % 100 // 9).zfill(2) + "-01"} for i in range(1,301)]
+        original_get = mock.H.do_GET
+        failed_document = False
+        def get(handler):
+            nonlocal failed_document
+            if args.app == "hmtrip" and handler.path == "/__trip-probe/reads":
+                return handler.send(200, {"paths": reads.copy()})
+            if handler.path.startswith("/demo/api/hm/"):
+                reads.append(handler.path)
+            if args.app == "hmtrip" and handler.path == "/demo/api/hm/documents/d2" and not failed_document:
+                failed_document = True
+                return handler.send(503, {"error": "invented temporary document outage"})
+            if args.app == "hmtrip" and handler.path == "/demo/api/hm/records/r2":
+                time.sleep(5)  # switching back must not show this older trip's response
+            return original_get(handler)
+        def record_mutation(method):
+            original = getattr(mock.H, method)
+            def request(handler):
+                if handler.path not in ["/_hmc/api/login", "/_hmc/api/logout", "/_hmc/api/refresh"]:
+                    writes.append({"method": method.removeprefix("do_"), "path": handler.path})
+                return original(handler)
+            return request
+        for method in ["do_POST", "do_PATCH", "do_DELETE", "do_PUT"]:
+            if hasattr(mock.H, method): setattr(mock.H, method, record_mutation(method))
+        mock.H.do_GET = get
+        if args.app == "hmeme": meme_maker(mock, fixture["png"], out, writes, reads, made)
+    fixture = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))
+    start = fixture["start"]
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    with start(ROOT, out, "whole" if args.app == "hmeme" else "three", configure=configure, downloads=downloads) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"
+        config = plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes())
+        config = helpers["expand_testroot"](config, products)
+        target = list(helpers["xctestrun_targets"](config))[0]
+        environment = target.setdefault("TestingEnvironmentVariables", {})
+        environment["HM_PHOTO_PORT"] = origin.rsplit(":", 1)[1]
+        if args.large: environment["HM_MEME_LARGE"] = "1"
+        if args.app == "hmeme":
+            subprocess.run(["xcrun", "simctl", "ui", args.device, "appearance", args.appearance], check=True)
+        suite = {"hmeme":"MemeChecks", "hmtrip":"TripParityChecks", "live-save":"LiveSaveChecks", "save-flow":"LiveSaveFlowChecks"}[args.app]
+        target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        path = out / "photo.xctestrun"
+        path.write_bytes(plistlib.dumps(config))
+        for command in [["uninstall", args.device, "com.arzumani.hmobile"], ["install", args.device, target["UITargetAppPath"]],
+                        ["privacy", args.device, "revoke", "photos", "com.arzumani.hmobile"]]:
+            subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+        selections = ["-only-testing:HMobilePinchUITests/" + suite + "/" + case for case in trip_cases] if args.app == "hmtrip" else ["-only-testing:HMobilePinchUITests/" + suite]
+        with (out / "test.log").open("w") as log:
+            result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path),
+                "-destination", "platform=iOS Simulator,id=" + args.device, "-parallel-testing-enabled", "NO",
+                "-collect-test-diagnostics", "never", *selections,
+                "-resultBundlePath", str(out / "photo.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        cases = re.findall(r"Test Case '-\[HMobilePinchUITests." + suite + r" (\w+)\]' (passed|failed)", (out / "test.log").read_text())
+        report = {"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+            "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),
+            "appSHA256": hashlib.sha256((products / "Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib").read_bytes()).hexdigest(),
+            "cases": dict(cases), "writes": writes, "reads": reads, "testExitCode": result.returncode}
+        from urllib.parse import urlsplit, parse_qs
+        queries = [parse_qs(urlsplit(r).query) for r in reads if urlsplit(r).path == "/demo/api/hm/items"]
+        if args.app == "hmtrip":
+            expected = set(trip_cases)
+            paths = {urlsplit(r).path for r in reads}
+            required = {"/demo/api/hm/records/r1", "/demo/api/hm/records/w1", "/demo/api/hm/documents/d1"}
+            if args.appearance == "light": required |= {"/demo/api/hm/records/r2", "/demo/api/hm/documents/d2"}
+            correct = required.issubset(paths) and not any(p in paths for p in ["/demo/api/hm/records", "/demo/api/hm/documents", "/demo/api/hm/gaps"])
+            if args.appearance == "light": correct = correct and reads.count("/demo/api/hm/documents/d2") >= 2
+            report["appearance"] = args.appearance
+        elif args.app == "save-flow":
+            expected = {"testPairedAndOriginalSave"}
+            added = [row for key,row in library().items() if key not in before]
+            report["createdAssets"] = [{key:row[key] for key in ["Z_PK","ZKIND","ZKINDSUBTYPE","ZPLAYBACKSTYLE"]} for row in added]
+            originals = [row for row in added if row["ZKINDSUBTYPE"] == 0 and row["ZKIND"] == 0]
+            expected_hash = hashlib.sha256(downloads["/demo/api/v1/save-still.jpg"][0]).hexdigest()
+            report["originalSHA256"] = expected_hash
+            preserved = len(originals) == 1 and any(p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == expected_hash for p in (media/"DCIM").rglob(originals[0]["ZFILENAME"]))
+            report["storedOriginalByteIdentical"] = preserved
+            correct = (len(added) == 2 and sum(row["ZKINDSUBTYPE"] == 2 and row["ZPLAYBACKSTYLE"] == 3 for row in added) == 1 and preserved)
+        elif args.app == "hmeme":
+            expected = {"testRandomAndMemesShareOneGrid", "testFiltersReachTheDice", "testMakeAMeme"}
+            asked = [q for q in queries if q.get("order") == ["random"]]
+            correct = (any(q.get("favorite") == ["true"] and q.get("lang") == ["ru"] for q in asked) and any(not {"favorite", "lang"} & set(q) for q in asked)
+                and any(q.get("favorite") == ["true"] and q.get("lang") == ["ru"] and "order" not in q for q in queries)
+                and any(q.get("q") == ["Pattern 1"] for q in queries)
+                and [m["caption"] for m in made] == ["Who ate the cake\nКто съел торт", "Plain"]
+                and [(m["width"], m["height"]) for m in made] == [(800, 640), (800, 800)]
+                and [w["path"] for w in writes if "/create/" in w["path"]] == ["/demo/api/create/background"] * 3 + ["/demo/api/create/"] * 2)
+            others = [w for w in writes if "/create/" not in w["path"]]
+            correct = correct and all(w["method"] == "PATCH" for w in others) and len(others) == 1
+            report["made"] = made
+        elif args.app == "live-save":
+            expected = {"testReconstructConvertedStillAndPreserveMotionSamples", "testInvalidPairFailsAndCleansTemporaryFiles"}
+            correct = not reads
+        report["app"] = args.app
+        report["independentRequests"] = correct and (args.app == "hmeme" or not writes)
+        report["passed"] = (not report["dirty"] and result.returncode == 0 and set(report["cases"]) == expected
+            and all(v == "passed" for v in report["cases"].values()) and report["independentRequests"])
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report)); return 0 if report["passed"] else 1
+if __name__ == "__main__": raise SystemExit(main())

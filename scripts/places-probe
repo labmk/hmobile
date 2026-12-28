@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""HMFoto's Places over a carried copy of 25,000 invented photos (hmobile#455): every pin from one
+local read, untouched by another app's sync, refreshed in place by its own, drawn at once on return."""
+import argparse, copy, json, pathlib, plistlib, re, runpy, subprocess
+from urllib.parse import parse_qs, urlsplit
+root = pathlib.Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--products', type=pathlib.Path, required=True, help='Build/Products from HMobilePinch build-for-testing')
+parser.add_argument('--output', type=pathlib.Path, required=True)
+parser.add_argument('--appearance', choices=['light', 'dark'], default='light')
+args = parser.parse_args()
+out = args.output.resolve(); out.mkdir()
+products = args.products.resolve()
+fixture = runpy.run_path(str(root/'scripts/pinch-fixture.py')); helpers = runpy.run_path(str(root/'scripts/pinch-probe'))
+TOTAL, PLACED, PAGE = 25000, 18000, 2500
+NAMES = {'hmfoto': 'HMFoto', 'hmnotes': 'HMNotes'}
+state = {'acknowledged': {}, 'syncs': {}, 'remoteReads': [], 'writes': []}
+
+def word(en): return {'en': en}
+def field(key, type_, role=None, **more): return {'key': key, 'type': type_, 'label': word(key.capitalize()), **({'role': role} if role else {}), **more}
+def entity(kind, title, fields, layouts, filters=()):
+    return {'kind': kind, 'title': word(title), 'list': {'path': 'api/hm/' + kind, 'page': 'cursor', 'filters': [{'key': k} for k in filters]},
+            'detail': {'path': 'api/hm/' + kind + '/{id}'}, 'fields': fields, 'layouts': layouts, 'actions': []}
+VIEWS = {'hmfoto': [entity('photo', 'Photographs', [field('caption', 'text', 'title'), field('taken', 'date', 'date'), field('at', 'geo', 'geo'), field('thumb', 'image', 'thumb'),
+                                                    field('place', 'ref', of='place')], ['gallery', 'map'], ['place']),
+                    entity('place', 'Places', [field('name', 'text', 'title'), field('at', 'geo', 'geo')], ['list', 'map'])],
+         'hmnotes': [entity('note', 'Notes', [field('title', 'text', 'title')], ['list'])]}
+
+def photo(n):
+    row = {'id': f'p{n}', 'caption': f'Pattern {n}', 'taken': f'{2000 + n // 1000}-{n % 12 + 1:02}-{n % 28 + 1:02}', 'place': 'hm://hmfoto/place/c1', 'thumb': f'api/thumb/{n}'}
+    if n <= PLACED: row['at'] = {'lat': 36 + n % 150 / 10, 'lon': -8 + n // 150 / 4}
+    return row
+ROWS = {'hmfoto': [('photo', photo(n)) for n in range(1, TOTAL + 1)] + [('place', {'id': 'c1', 'name': 'Invented place', 'at': {'lat': 50, 'lon': 10}})],
+        'hmnotes': [('note', {'id': 'n1', 'title': 'Invented note'})]}
+ROWS = {app: [(rev, kind, row) for rev, (kind, row) in enumerate(rows, 1)] for app, rows in ROWS.items()}
+
+def news(app):
+    rev = max(r for r, _, _ in ROWS[app]) + 1
+    ROWS[app].append((rev, 'photo', {**photo(1), 'id': f'new{rev}'}) if app == 'hmfoto' else (rev, 'note', {'id': f'n{rev}', 'title': 'Invented news'}))
+    return rev
+
+def configure(mock):
+    contracts = {}
+    for app, name in NAMES.items():
+        contracts[app] = copy.deepcopy(mock.DEMO_CONTRACT)
+        contracts[app].update(app=app, name=name, base_path='/' + app, contract='2.0', views='api/views', entities=[e['kind'] for e in VIEWS[app]],
+                              sync={'url': 'api/sync', 'kinds': [e['kind'] for e in VIEWS[app]]})
+        contracts[app].pop('ingest', None)
+    original = mock.H.do_GET
+    def get(handler):
+        url = urlsplit(handler.path); query = {k: v[0] for k, v in parse_qs(url.query).items()}
+        if url.path == '/__places/state': return handler.send(200, state)
+        if url.path.startswith('/__places/news/'): return handler.send(200, {'rev': news(url.path.rsplit('/', 1)[1])})
+        if url.path == '/_hmc/api/apps':
+            who = handler.identity()
+            if not who: return handler.send(401, {'error': 'unauthenticated'})
+            return handler.send(200, {'apps': [{'app': a, 'name': n, 'version': '0.00.1', 'base_path': '/' + a, 'health': 'ok'} for a, n in NAMES.items()],
+                                      'me': {'handle': who['sub'], 'display': 'Invented Alice', 'is_admin': False}})
+        app, _, rel = url.path.strip('/').partition('/')
+        if app not in NAMES: return original(handler)
+        if not handler.identity(): return handler.send(401, {'error': 'unauthenticated'})
+        if rel == '.well-known/hm-app.json': return handler.send(200, contracts[app])
+        if rel == 'api/views': return handler.send(200, {'schema': 'hm-views/1', 'entities': VIEWS[app]})
+        if rel == 'api/sync':
+            since, start = query.get('since'), query.get('after', ':0')
+            if 'after' in query: since = start.split(':')[0] or None
+            start = int(start.split(':')[1])
+            if since: state['acknowledged'][app] = max(int(since), state['acknowledged'].get(app, 0))
+            rows = [r for r in ROWS[app] if r[0] > int(since or 0)]; page = rows[start:start + PAGE]
+            state['syncs'][app] = state['syncs'].get(app, 0) + 1
+            return handler.send(200, {'as_of': ROWS[app][-1][0], 'scope': 'invented-' + app, 'next': f'{since or ""}:{start + PAGE}' if start + PAGE < len(rows) else None,
+                'changes': [{'uri': f'hm://{app}/{kind}/{row["id"]}', 'rev': rev, 'item': row, 'resources': []} for rev, kind, row in page]})
+        if rel.startswith('api/hm/'): state['remoteReads'].append(handler.path)
+        return handler.send(404, {'error': 'Unknown fixture route'})
+    mock.H.do_GET = get
+    for method in ['POST', 'PUT', 'PATCH', 'DELETE']:
+        before = getattr(mock.H, 'do_' + method, None)
+        def write(handler, before=before):
+            if handler.path.strip('/').split('/')[0] in NAMES:
+                state['writes'].append(handler.path); return handler.send(404, {'error': 'No writes'})
+            return before(handler)
+        if before: setattr(mock.H, 'do_' + method, write)
+
+def sim(*a): return subprocess.check_output(['xcrun', 'simctl', *a], text=True).strip()
+def git(*a): return subprocess.check_output(['git', *a], cwd=root, text=True).strip()
+revision = git('rev-parse', 'HEAD')
+device = sim('create', 'HMC invented places', 'com.apple.CoreSimulator.SimDeviceType.iPhone-17', 'com.apple.CoreSimulator.SimRuntime.iOS-27-0')
+try:
+    sim('boot', device); sim('bootstatus', device, '-b'); sim('ui', device, 'appearance', args.appearance)
+    app = products/'Debug-iphonesimulator/HMobile.app'; sim('install', device, str(app))
+    with fixture['start'](root, out, 'three', configure=configure) as (origin, _):
+        config = helpers['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()), products)
+        target = next(iter(helpers['xctestrun_targets'](config)))
+        target.setdefault('TestingEnvironmentVariables', {})['HM_PLACES_PORT'] = origin.rsplit(':', 1)[1]; target['UITargetAppPath'] = str(app)
+        path = out/'places.xctestrun'; path.write_bytes(plistlib.dumps(config))
+        with (out/'test.log').open('w') as log:
+            code = subprocess.run(['xcodebuild', 'test-without-building', '-xctestrun', str(path), '-destination', f'platform=iOS Simulator,id={device}',
+                '-parallel-testing-enabled', 'NO', '-collect-test-diagnostics', 'never', '-only-testing:HMobilePinchUITests/PlacesChecks',
+                '-resultBundlePath', str(out/'places.xcresult')], stdout=log, stderr=subprocess.STDOUT).returncode
+finally:
+    sim('shutdown', device); sim('delete', device)
+subprocess.run(['xcrun', 'xcresulttool', 'export', 'attachments', '--path', str(out/'places.xcresult'), '--output-path', str(out/'pictures')], stdout=subprocess.DEVNULL)
+for test in json.loads((out/'pictures/manifest.json').read_text()):
+    for a in test['attachments']:
+        name = re.match(r'([a-z-]+)_\d', a['suggestedHumanReadableName']); file = out/'pictures'/a['exportedFileName']
+        if name and file.exists(): file.rename(out/(name[1] + '.png'))
+text = (out/'test.log').read_text()
+cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.PlacesChecks (\w+)\]' (passed|failed)", text))
+report = {'revision': revision, 'dirty': bool(git('status', '--porcelain')), 'cases': cases, 'timings': re.findall(r'PLACES (.+)', text), 'state': state,
+          'appearance': args.appearance, 'testExitCode': code}
+report['passed'] = (not report['dirty'] and revision == git('rev-parse', 'HEAD') and code == 0 and cases == {'testPlacesOverACarriedCopy': 'passed'}
+                    and not state['remoteReads'] and not state['writes'])
+(out/'report.json').write_text(json.dumps(report, indent=2) + '\n')
+print(json.dumps(report)); raise SystemExit(0 if report['passed'] else 1)

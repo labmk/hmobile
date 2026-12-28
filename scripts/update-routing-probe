@@ -1,0 +1,105 @@
+#!/usr/bin/env python3
+"""Native attention action routing against invented local HMC state; never a real update."""
+import argparse, hashlib, json, pathlib, plistlib, re, runpy, subprocess
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+CHECKS = {"testHmcAttentionUpdatesInlineOnce", "testManagedUpdateStillUsesManagedOperation", "testRefreshUsesDeclaredOperation", "testUnknownActionDoesNotGuessAnOperation", "testRulesetOpenAndVisibleAcknowledge", "testAccessOpensFilteredAudit", "testMissingAndUnsafeDestinationsDescribeReport", "testRedReasonCancelRefusalAndRetry", "testBusyAndAcknowledgedUpdates", "testLargeTextActions", "testDarkActions"}
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", type=pathlib.Path, required=True)
+    p.add_argument("--runner", type=pathlib.Path, required=True)
+    p.add_argument("--appearance", choices=["light", "dark"], default="light")
+    p.add_argument("--only", choices=sorted(CHECKS))
+    args = p.parse_args(); out = args.output.resolve(); out.mkdir()
+    attempts, reads = [], []
+    state = {"hmc": False, "managedStarted": 0, "acks": {}, "redAttempts": 0}
+    def configure(mock):
+        import copy, time
+        for name in ["managed", "refresh", "unknown", "rules", "access", "missing", "unsafe", "red", "busy", "acked", "large", "dark"]:
+            mock.HMC_PEOPLE[name] = dict(mock.HMC_PEOPLE["alice"], handle=name, display=name.capitalize())
+            mock.USERS[name] = name + "-pass"
+        original = mock.hmc_person_api
+        def person(method, path, who, body, raw=b"", q=None):
+            route, user = path[len("/_hmc/api/"):], who["sub"]
+            if method in ["GET", "HEAD"]: reads.append({"user": user, "route": route, "query": q})
+            else: attempts.append({"user": user, "route": route, "body": body})
+            if route == "theme" and method == "GET" and user == "dark":
+                status, answer = original(method, path, who, body, raw, q)
+                answer["scheme"] = "dark"; return status, answer
+            if route == "attention/ack" and method == "POST":
+                if user == "red":
+                    state["redAttempts"] += 1
+                    if state["redAttempts"] == 1: return 400, {"error": "Synthetic acknowledgment refusal"}
+                    if body.get("reason") != "Investigating fixture": return 400, {"error": "A reason is required"}
+                state["acks"][user] = {"by": user, "at": "2026-10-31T12:00:00Z", "reason": body.get("reason")}
+                method = "GET"; route = "attention"
+            if route == "attention" and method == "GET":
+                if user in ["rules", "access", "missing", "unsafe", "red", "large", "dark"]:
+                    key = "fixture:" + user
+                    ack = state["acks"].get(user)
+                    href = {"rules": "/_hmc/routing", "access": "/_hmc/audit?what=secret.read", "missing": "", "unsafe": "http://127.0.0.1:1/_hmc/audit"}.get(user, "/_hmc/routing")
+                    return 200, {"summary": {"level": "green" if ack else "red" if user == "red" else "yellow", "red": int(user == "red" and not ack), "yellow": int(user != "red" and not ack), "acked": int(ack is not None)}, "items": [{"key": key, "severity": "red" if user == "red" else "yellow", "text": "Synthetic access report: review administrator configuration.", "href": href, "ack": ack, "update": None, **({} if user in ["missing", "unsafe"] else {"subject": "Ruleset Inbox" if user == "rules" else "demo-secret", "status": "New items" if user == "rules" else "Secret read on the host", "reason": "Read by root in the last day.", "facts": [{"label": "Source", "value": "Shared drive"}]})}]}
+
+                action = {"alice": "hmc", "managed": "update", "refresh": "refresh", "unknown": "future-action", "busy": "update", "acked": "update"}[user]
+                app = "hmc" if user == "alice" else "demo"
+                if user == "acked":
+                    return 200, {"summary": {"level": "yellow", "red": 0, "yellow": 1, "acked": 1}, "items": [
+                        {"key": "newer:demo@v0002", "severity": "yellow", "text": "Fixture update available", "href": "/_hmc/registry/demo", "ack": {"by": "alice", "at": "2026-10-31T12:00:00Z", "reason": "Reviewed"}, "update": {"app": "demo", "tag": "v0002", "busy": False, "action": "update"}},
+                        {"key": "fixture:other", "severity": "yellow", "text": "Another report remains open", "href": "", "ack": None, "update": None}]}
+                return 200, {"summary": {"level": "yellow", "red": 0, "yellow": 1, "acked": 0}, "items": [{"key": "newer:" + app + "@v0002", "severity": "yellow", "text": "Fixture update available", "href": "/_hmc/system" if app == "hmc" else "/_hmc/registry/demo", "ack": {"by": "alice", "at": "2026-10-31T12:00:00Z", "reason": "Reviewed"} if user == "acked" else None,
+                    "update": {"app": app, "tag": "v0003" if user == "alice" else "v0002", "busy": user == "busy", "action": action, "running": "v0001"}, "subject": "HMC" if app == "hmc" else "HMdemo", "status": "Update available", "reason": "", "facts": [{"label": "App", "value": app}]}]}
+            if route == "system" and method == "GET":
+                value = copy.deepcopy(mock.hmc_system())
+                value["version"] = {"running": "0.00.3" if state["hmc"] else "0.00.1", "newer": [] if state["hmc"] else ["v0002", "v0003"], "error": None}
+                return 200, value
+            if route == "system/update" and method == "POST":
+                if body != {"tag": "v0003"}: return 400, {"error": "Unexpected fixture tag"}
+                state["hmc"] = True
+                return 202, {"tag": "v0003", "from": "v0001"}
+            if route in ["ops/apps/demo/update", "ops/apps/demo/refresh"] and method == "POST":
+                if user == "managed": state["managedStarted"] = time.monotonic()
+                return 202, {"op": user + "-operation"}
+            if route.startswith("ops/apps/demo/operations/") and method == "GET":
+                running = user == "managed" and time.monotonic() - state["managedStarted"] < 8
+                return 200, {"op": route.rsplit("/",1)[1], "app": "demo", "kind": "refresh" if user == "refresh" else "update", "state": "running" if running else "ok", "finished": None if running else 1, "detail": "Synthetic managed update detail"}
+            return original(method, path, who, body, raw, q)
+        mock.hmc_person_api = person
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    with start(ROOT, out, "three", configure=configure, pages={"/_hmc/routing": "<html><body><h1>Synthetic ruleset review</h1></body></html>", "/_hmc/registry/demo": "<html><body><h1>Synthetic update details</h1></body></html>"}) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"
+        config = plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes())
+        config = helpers["expand_testroot"](config, products)
+        target = list(helpers["xctestrun_targets"](config))[0]
+        target.setdefault("TestingEnvironmentVariables", {})["HM_UPDATE_PORT"] = origin.rsplit(":", 1)[1]
+        target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        run = out / "update.xctestrun"; run.write_bytes(plistlib.dumps(config))
+        original_appearance = subprocess.check_output(["xcrun", "simctl", "ui", DEVICE, "appearance"], text=True).strip()
+        subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", args.appearance], check=True)
+        for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, target["UITargetAppPath"]], ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+            subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+        with (out / "test.log").open("w") as log:
+            result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run), "-destination", "platform=iOS Simulator,id=" + DEVICE,
+                "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "-only-testing:HMobilePinchUITests/UpdateRoutingChecks" + ("/" + args.only if args.only else ""), "-resultBundlePath", str(out / "update.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        if original_appearance in {"light", "dark"}:
+            subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", original_appearance], check=True)
+        cases = re.findall(r"Test Case '-\[HMobilePinchUITests.UpdateRoutingChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text())
+        expected = {args.only} if args.only else CHECKS
+        writes = {"testHmcAttentionUpdatesInlineOnce": {"user": "alice", "route": "system/update", "body": {"tag": "v0003"}},
+            "testManagedUpdateStillUsesManagedOperation": {"user": "managed", "route": "ops/apps/demo/update", "body": {"tag": "v0002"}},
+            "testRefreshUsesDeclaredOperation": {"user": "refresh", "route": "ops/apps/demo/refresh", "body": {"tag": "v0002"}}}
+        required_writes = [writes[k] for k in expected if k in writes]
+        if "testRulesetOpenAndVisibleAcknowledge" in expected:
+            required_writes.append({"user": "rules", "route": "attention/ack", "body": {"key": "fixture:rules"}})
+        if "testRedReasonCancelRefusalAndRetry" in expected:
+            required_writes += [{"user": "red", "route": "attention/ack", "body": {"key": "fixture:red", "reason": "Investigating fixture"}}] * 2
+        correct = sorted(attempts, key=lambda x:x["user"]) == sorted(required_writes, key=lambda x:x["user"])
+        audit_filter = "testAccessOpensFilteredAudit" not in expected or any(r["user"] == "access" and r["route"] == "audit/events" and r["query"].get("action") == "secret.read" for r in reads)
+        report = {"revision": revision, "finalRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+            "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()), "cases": dict(cases), "attempts": attempts, "reads": reads,
+            "appSHA256": hashlib.sha256((products / "Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib").read_bytes()).hexdigest(), "exactWrites": correct, "auditFilter": audit_filter, "appearance": args.appearance, "testExitCode": result.returncode}
+        report["passed"] = not report["dirty"] and report["revision"] == report["finalRevision"] and result.returncode == 0 and set(report["cases"]) == expected and len(cases) == len(expected) and all(v=="passed" for v in report["cases"].values()) and correct and audit_filter
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n"); print(json.dumps(report)); return 0 if report["passed"] else 1
+if __name__ == "__main__": raise SystemExit(main())

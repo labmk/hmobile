@@ -1,0 +1,11 @@
+#!/usr/bin/env python3
+"""Run and report every pinned sync.* SDK case; explicitly not whole-manifest conformance."""
+import argparse,json,pathlib,re,subprocess
+ROOT=pathlib.Path(__file__).resolve().parents[1]
+p=argparse.ArgumentParser(description=__doc__);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--optimized',action='store_true');args=p.parse_args();out=args.output.resolve();out.mkdir()
+pin=sorted((ROOT/'contract').glob('*/PIN'))[-1];words=pin.read_text().split();manifest=json.loads((pin.parent/'sdk-cases.json').read_text());required={c['id'] for c in manifest['cases'] if c['id'].startswith('sync.')};revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
+with (out/'test.log').open('w') as log:
+ result=subprocess.run([str(ROOT/'scripts/test'),'--filter','SharedSyncCaseTests']+(['-Xswiftc','-O'] if args.optimized else []),cwd=ROOT,stdout=log,stderr=subprocess.STDOUT)
+passed=re.findall(r'^shared-sync: (sync\.[a-z.-]+) passed$',(out/'test.log').read_text(),re.M);cases={key:'passed' if key in passed else 'not-run-or-failed' for key in sorted(required)}
+report={'scope':'sync.* only, not full SDK conformance','hmkitCommit':words[2],'format':manifest.get('schema',manifest.get('format')),'revision':revision,'optimized':args.optimized,'required':sorted(required),'cases':cases,'passed':len(passed),'failedOrNotRun':len(required-set(passed)),'testExitCode':result.returncode}
+report['ok']=result.returncode==0 and set(passed)==required and len(passed)==len(required);(out/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report));raise SystemExit(0 if report['ok'] else 1)

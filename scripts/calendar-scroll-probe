@@ -1,0 +1,398 @@
+#!/usr/bin/env python3
+"""Qualified calendar touch and held-time create regressions using invented events."""
+import argparse
+import datetime
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+import threading
+import time
+from zoneinfo import ZoneInfo
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--runner', type=pathlib.Path, required=True)
+    parser.add_argument('--output', type=pathlib.Path, required=True)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--only-empty', action='store_true')
+    modes.add_argument('--verify-create', action='store_true')
+    modes.add_argument('--year-schedule', action='store_true')
+    modes.add_argument('--year', action='store_true')
+    modes.add_argument('--compact', action='store_true')
+    modes.add_argument('--month', action='store_true')
+    modes.add_argument('--pinch', action='store_true')
+    modes.add_argument('--swipe-and-hold', action='store_true')
+    modes.add_argument('--edit-and-move', action='store_true')
+    modes.add_argument('--edit-recurrence', action='store_true')
+    modes.add_argument('--tasks', action='store_true')
+    modes.add_argument('--read-recovery', action='store_true')
+    modes.add_argument('--paging-cache', choices=['Week', 'Month'])
+    parser.add_argument('--device', default=DEVICE)
+    parser.add_argument('--allow-dirty', action='store_true', help='While working on a change; the report still says dirty')
+    parser.add_argument('--appearance', choices=['light', 'dark'], default='light')
+    args = parser.parse_args()
+    out = args.output.resolve(); out.mkdir()
+    writes, fixture, empty_reads = [], {}, []
+    recovery_reads, review_reads = [], []
+    recovery_lock = threading.Lock()
+    paging_reads = []
+    paging_visible = threading.Event()
+    paging_warmed = threading.Event()
+    expected_windows = []
+    edited = {}
+    held_event_path = '/demo/api/v1/calendar-events'
+    def configure(mock):
+        mock.USERS['empty'] = 'empty-pass'
+        mock.HMC_PEOPLE['empty'] = dict(mock.HMC_PEOPLE['alice'], handle='empty', display='Empty')
+        occurrence = {'kind':'occurrence','title':{'en':'Calendar'},'icon':'calendar',
+            'list':{'path':'api/v1/occurrences','page':'none','histogram':True},'detail':{'path':'api/v1/occurrences/{id}'},
+            'fields':[{'key':'title','type':'text','role':'title'},{'key':'start','type':'datetime','role':'date'},
+                      {'key':'end','type':'datetime'},{'key':'all_day','type':'bool'}], 'layouts':['custom:hmbi.calendar','list']}
+        event = {'kind':'event','title':{'en':'Events'},'icon':'calendar','list':{'path':'api/v1/calendar-events','page':'none'},
+            'detail':{'path':'api/v1/calendar-events/{id}'},'fields':[{'key':'title','type':'text','role':'title'},
+                      {'key':'start','type':'datetime','role':'date'}],
+            'layouts':['list','timeline'],'actions':[{'id':'new','label':{'en':'New event'},'method':'POST','path':'api/v1/calendar-events',
+                'form':[{'key':'title','type':'string','label':'Title'},{'key':'start','type':'datetime','label':'Start'},
+                        {'key':'end','type':'datetime','label':'End'}]}]}
+        mock.DEMO_VIEWS['entities'] = [occurrence,event]
+        mock.DEMO_VIEWS['theme'].pop('scheme', None)
+        mock.DEMO_CONTRACT['name'] = 'HMbi'
+        mock.DEMO_CONTRACT['search'] = 'api/v1/calendar-search'
+        mock.DEMO_PATHS = {e['list']['path']:e for e in [occurrence,event]}
+        now = datetime.datetime.now(ZoneInfo('Europe/Berlin'))
+        monday = now.date() - datetime.timedelta(days=now.weekday())
+        rows = []
+        for day in range(7):
+            for hour in [9,14,21]:
+                start = datetime.datetime.combine(monday+datetime.timedelta(days=day),datetime.time(hour),tzinfo=ZoneInfo('Europe/Berlin'))
+                rows.append({'id':f'd{day}h{hour}','title':f'Marker {day} {hour}','start':start.isoformat(),
+                             'end':(start+datetime.timedelta(hours=1)).isoformat(),'all_day':False})
+        if args.year_schedule:
+            start = next(row['start'] for row in rows if row['id'] == f'd{now.weekday()}h9')
+            begins = datetime.datetime.fromisoformat(start)
+            rows.extend([{'id':f'overlap-{i}','title':title,'start':start,
+                          'end':(begins+datetime.timedelta(minutes=5)).isoformat(),'all_day':False}
+                         for i,title in enumerate(['Short overlapping planning meeting with a long title',
+                                                  'Short safety review'])])
+        if args.month:
+            first = now.date().replace(day=1)
+            zone = ZoneInfo('Europe/Berlin')
+            def time_on(day, hour=0):
+                return datetime.datetime.combine(day, datetime.time(hour), tzinfo=zone).isoformat()
+            rows.append({'id':'ferien','title':'Ferien', 'all_day':True,
+                         'start':time_on(first-datetime.timedelta(days=6)),
+                         'end':time_on(first+datetime.timedelta(days=12))})
+            for i, hour in enumerate((6,7,8)):
+                rows.append({'id':f'busy-{i}','title':f'Month meeting {i}', 'all_day':False,
+                             'start':time_on(first,hour),'end':time_on(first,hour+1)})
+        if args.paging_cache:
+            occurrence['list']['range'] = {'end': 'end', 'days': 93}
+            first = now.date().replace(day=1)
+            for offset in range(-6, 7):
+                if args.paging_cache == 'Month':
+                    y, m = divmod(first.year * 12 + first.month - 1 + offset, 12)
+                    start_day = datetime.date(y, m + 1, 1)
+                    next_month = (start_day.replace(day=28) + datetime.timedelta(days=4)).replace(day=1)
+                    end_day = next_month - datetime.timedelta(days=1)
+                else:
+                    start_day = monday + datetime.timedelta(weeks=offset)
+                    end_day = start_day + datetime.timedelta(days=6)
+                expected_windows.append((start_day, end_day))
+                # An exact per-page marker plus a span that starts in the preceding period.
+                zone = ZoneInfo('Europe/Berlin')
+                start = datetime.datetime.combine(start_day + datetime.timedelta(days=1), datetime.time(10), tzinfo=zone)
+                rows.append({'id': f'cached-{offset}', 'title': f'Warm page {offset}', 'start': start.isoformat(),
+                             'end': (start + datetime.timedelta(hours=1)).isoformat(), 'all_day': False})
+                span_start = datetime.datetime.combine(start_day - datetime.timedelta(days=1), datetime.time(), tzinfo=zone)
+                rows.append({'id': f'crossing-{offset}', 'title': f'Span into {offset}', 'start': span_start.isoformat(),
+                             'end': (span_start + datetime.timedelta(days=3)).isoformat(), 'all_day': True})
+        mock.DEMO_CONTENT['occurrence'] = sorted(rows,key=lambda r:r['start'],reverse=True)
+        example = {'id':'search-event','title':'Invented planning meeting','start':rows[0]['start']}
+        mock.DEMO_CONTENT['event'] = [example]
+        if args.edit_and_move or args.edit_recurrence:
+            occurrence['fields'].extend([{'key':'event','type':'ref','of':'event'},
+                                         {'key':'repeats','type':'bool'}, {'key':'location','type':'text','label':{'en':'Location'}}])
+            event['actions'].append({'id':'edit','label':{'en':'Edit'},'method':'PATCH',
+                'path':'api/v1/calendar-events/{id}','form':event['actions'][0]['form'] + [{'key':'location','type':'string','label':'Location'}]})
+            event['actions'].append({'id':'delete','label':{'en':'Delete'},'method':'DELETE',
+                'path':'api/v1/calendar-events/{id}'})
+            if args.edit_recurrence:
+                event['actions'][-2]['form'] += [
+                    {'key': 'all_day', 'type': 'bool', 'label': 'All day'},
+                    {'key': 'repeat', 'type': 'enum', 'label': 'Repeats',
+                     'choices': ['never', 'daily', 'weekly', 'biweekly', 'monthly', 'yearly', 'custom']},
+                    {'key': 'rule', 'type': 'string', 'label': 'Custom rule'}]
+                event['fields'] += [
+                    {'key': 'all_day', 'type': 'bool'},
+                    {'key': 'repeats', 'type': 'bool'},
+                    {'key': 'repeat', 'type': 'enum', 'choices': ['never', 'daily', 'weekly', 'biweekly', 'monthly', 'yearly', 'custom']},
+                    {'key': 'rule', 'type': 'text'}]
+            row = next(r for r in rows if r['id'] == f'd{now.weekday()}h9')
+            row.update(title='Synthetic movable meeting', event='hm://demo/event/movable', repeats=False)
+            edited['row'] = row
+            edited['event'] = dict(row, id='movable', repeat='never', rule=None)
+            mock.DEMO_CONTENT['event'].append(edited['event'])
+            home = mock.hmc_apps
+            mock.hmc_apps = lambda subject: [dict(app, product='hmbi') if app.get('app') == 'demo' else app
+                                              for app in home(subject)]
+        if args.tasks:
+            form = [{'key':'title','type':'string','label':'Title'},{'key':'completed','type':'bool','label':'Finished'}]
+            task = {'kind':'task','title':{'en':'Tasks'},'icon':'list','list':{'path':'api/v1/tasks','page':'none'},
+                'detail':{'path':'api/v1/tasks/{id}'},'layouts':['list'],
+                'fields':[{'key':'title','type':'text','role':'title'},{'key':'due','type':'datetime','role':'date'},{'key':'completed','type':'bool'}],
+                'actions':[{'id':'edit','label':{'en':'Edit'},'method':'PATCH','path':'api/v1/tasks/{id}','form':form},
+                           {'id':'new','label':{'en':'New task'},'method':'POST','path':'api/v1/tasks','form':form[:1]}]}
+            mock.DEMO_VIEWS['entities'].append(task)
+            mock.DEMO_PATHS[task['list']['path']] = task
+            midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+            mock.DEMO_CONTENT['task'] = [
+                {'id':'t-'+key,'title':'Invented '+key+' task','completed':key == 'finished',
+                 **({'due':(midnight+datetime.timedelta(days=days)).isoformat()} if days is not None else {})}
+                for key, days in [('late',-2),('today',0),('later',9),('undated',None),('finished',-5)]]
+        original_get = mock.H.do_GET
+        def get(handler):
+            path = handler.path.split('?')[0]
+            if args.paging_cache and path == '/calendar-fixture/ready':
+                paging_visible.set()
+                if paging_warmed.wait(20):
+                    return handler.send(200, {'ready': True})
+                return handler.send(504, {'ready': False})
+            if path == '/demo/review':
+                signed_in = bool(handler.identity())
+                review_reads.append(signed_in)
+                if not signed_in:
+                    return handler.send(401, {'error':'unauthenticated'})
+                body = b'<!doctype html><meta name=viewport content="width=device-width"><h1>Invented pending event review</h1>'
+                handler.send_response(200)
+                handler.send_header('Content-Type', 'text/html')
+                handler.send_header('Content-Length', str(len(body)))
+                handler.end_headers()
+                return handler.wfile.write(body)
+            if path != '/demo/api/v1/calendar-search':
+                return original_get(handler)
+            if not handler.identity():
+                return handler.send(401, {'error':'unauthenticated'})
+            term = handler.query().get('q', '').casefold()
+            match = {'from':{'app':'demo','uri':'hm://demo/event/search-event','label':example['title']}}
+            return handler.send(200, {'rows':[match] if term and term in example['title'].casefold() else [], 'partial':False})
+        mock.H.do_GET = get
+        original_list = mock.demo_list
+        def listing(entity, sub, query):
+            if args.paging_cache and entity['kind'] == 'occurrence' and query.get('from'):
+                first, last = (datetime.date.fromisoformat(query[key]) for key in ('from', 'to'))
+                with recovery_lock:
+                    initial = not paging_reads
+                    after_warm = paging_warmed.is_set()
+                    paging_reads.append({'from': str(first), 'to': str(last), 'warm': after_warm})
+                if not initial:
+                    # No speculative response before XCTest sees the initial event.
+                    paging_visible.wait(20)
+                if after_warm:
+                    time.sleep(2)
+                if not 0 <= (last - first).days < 93:
+                    return 400, {'error': 'Range beyond the fixture limit'}
+                events = [row for row in rows
+                          if datetime.datetime.fromisoformat(row['start']).date() <= last
+                          and (datetime.datetime.fromisoformat(row['end']).date()
+                               - datetime.timedelta(days=int(row['all_day']))) >= first]
+                with recovery_lock:
+                    if all(any(read['from'] <= str(lo) and read['to'] >= str(hi) for read in paging_reads)
+                           for lo, hi in expected_windows):
+                        paging_warmed.set()
+                return 200, {'items': events, 'next': None}
+            if args.read_recovery and entity['kind'] == 'occurrence' and query.get('until'):
+                with recovery_lock:
+                    recovery_reads.append(query)
+                    read = len(recovery_reads)
+                if read == 1:
+                    time.sleep(20)
+                elif read == 2:
+                    time.sleep(5)
+                    return 500, {'error': 'Invented calendar read failed'}
+            if sub == 'empty' and entity['kind'] == 'occurrence':
+                empty_reads.append(query)
+                return 200, {'items':[], 'next':None}
+            return original_list(entity, sub, query)
+        mock.demo_list = listing
+        fixture.update(module='custom:hmbi.calendar', entity=occurrence, monday=monday.isoformat(), items=len(rows))
+        def record(method, original):
+            def call(handler):
+                path = handler.path.split('?')[0]
+                if (args.verify_create or args.swipe_and_hold) and method == 'POST' and path == held_event_path:
+                    if not handler.identity():
+                        return handler.send(401, {'error': 'unauthenticated'})
+                    body = handler.body()
+                    writes.append({'method': method, 'path': path, 'body': body})
+                    if not body.get('start') or not body.get('end'):
+                        return handler.send(400, {'error': 'start and end are required'})
+                    return handler.send(201, dict(body, id='held-time-event'))
+                if (args.edit_and_move or args.edit_recurrence) and method == 'PATCH' and path == held_event_path + '/movable':
+                    if not handler.identity(): return handler.send(401, {'error':'unauthenticated'})
+                    body = handler.body()
+                    writes.append({'method':method,'path':path,'body':body})
+                    edited['event'].update(body)
+                    edited['row'].update({key: value for key, value in body.items() if key not in ('repeat', 'rule')})
+                    if 'repeat' in body:
+                        repeated = body['repeat'] != 'never'
+                        edited['row']['repeats'] = edited['event']['repeats'] = repeated
+                        if body['repeat'] != 'custom':
+                            edited['event']['rule'] = None
+                    return handler.send(200, edited['event'])
+                if args.tasks and method == 'PATCH' and path == '/demo/api/v1/tasks/t-late':
+                    if not handler.identity(): return handler.send(401, {'error':'unauthenticated'})
+                    body = handler.body()
+                    writes.append({'method':method,'path':path,'body':body})
+                    row = next(t for t in mock.DEMO_CONTENT['task'] if t['id'] == 't-late')
+                    row.update(body)
+                    return handler.send(200, row)
+                if args.edit_and_move and method == 'DELETE' and path == held_event_path + '/movable':
+                    if not handler.identity():
+                        return handler.send(401, {'error': 'unauthenticated'})
+                    writes.append({'method': method, 'path': path})
+                    mock.DEMO_CONTENT['event'].remove(edited['event'])
+                    mock.DEMO_CONTENT['occurrence'].remove(edited['row'])
+                    return handler.send(204)
+                if path not in ['/_hmc/api/login','/_hmc/api/refresh','/_hmc/api/logout']:
+                    writes.append({'method':method,'path':path})
+                return original(handler)
+            return call
+        for method in ['POST','PUT','PATCH','DELETE']:
+            name = 'do_'+method
+            if hasattr(mock.H,name): setattr(mock.H,name,record(method,getattr(mock.H,name)))
+
+    start = runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))['start']
+    helpers = runpy.run_path(str(ROOT/'scripts/pinch-probe'))
+    with start(ROOT,out,'three',configure=configure) as (origin,metadata):
+        metadata.update(name='calendar-scroll', declaration=fixture['entity'], items=fixture['items'])
+        products = args.runner.resolve()/'Build/Products'
+        config = plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes())
+        config = helpers['expand_testroot'](config,products)
+        target = list(helpers['xctestrun_targets'](config))[0]
+        target.setdefault('TestingEnvironmentVariables',{})['HM_CALENDAR_PORT'] = origin.rsplit(':',1)[1]
+        if args.paging_cache:
+            target['TestingEnvironmentVariables']['HM_CALENDAR_PAGING_MODE'] = args.paging_cache
+        target['UITargetAppPath'] = str(products/'Debug-iphonesimulator/HMobile.app')
+        path = out/'calendar.xctestrun'; path.write_bytes(plistlib.dumps(config))
+        subprocess.run(['xcrun','simctl','ui',args.device,'appearance',args.appearance],check=True)
+        for cmd in [['uninstall',args.device,'com.arzumani.hmobile'],['install',args.device,target['UITargetAppPath']],
+                    ['privacy',args.device,'revoke','photos','com.arzumani.hmobile']]:
+            subprocess.run(['xcrun','simctl']+cmd,stdout=subprocess.DEVNULL,check=cmd[0]!='uninstall')
+        expected = {'testEmptyCalendarStillScrollsAndOffersHeldTime','testWeekWorkWeekAndDayScrollBothWays','testEventStartScrollAndTapStillOpensDetail','testHoldTimeCancelAndScrollThenMonth','testCalendarHeaderAndScopedSearchKeepSelectedDay'}
+        test_class = 'HMobilePinchUITests/CalendarScrollChecks'
+        if args.paging_cache:
+            expected = {'testWarmPagesStayPopulatedDuringSwipes'}
+        elif args.edit_recurrence:
+            expected = {'testEditAllDayAndRecurrenceFromOccurrence'}
+        elif args.edit_and_move:
+            expected = {'testEditAndMoveExistingTimedEvent'}
+        elif args.pinch:
+            expected = {'testPinchChangesOneViewAndKeepsSelectedDate'}
+        elif args.swipe_and_hold:
+            expected = {'testSwipeRunsOverDaysInEveryView', 'testHoldDatesKeepsMonthAndYearAndSavesOnHeldDay'}
+        elif args.verify_create:
+            expected = {'testHoldTimeSaveKeepsPrefilledDates'}
+        elif args.year_schedule:
+            expected = {'testYearScheduleShowsShortOverlapsAtLargestText'}
+        elif args.year:
+            expected = {'testYearViewsScrollSelectAndReview'}
+        elif args.compact:
+            expected = {'testCalendarHeaderAndScopedSearchKeepSelectedDay'}
+        elif args.month:
+            expected = {'testMonthLayoutAndDayNavigation'}
+        elif args.tasks:
+            expected = {'testTasksGroupTickAndCreate'}
+        elif args.read_recovery:
+            expected = {'testCancelledReadStaysSilentAndCalendarCanRetry'}
+        elif args.only_empty:
+            expected = {'testEmptyCalendarStillScrollsAndOffersHeldTime'}
+        with (out/'test.log').open('w') as log:
+            result = subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+args.device,
+                '-parallel-testing-enabled','NO','-collect-test-diagnostics','never',
+                *['-only-testing:' + test_class + '/' + case for case in sorted(expected)],
+                '-resultBundlePath',str(out/'calendar.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+        log = (out/'test.log').read_text()
+        cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.CalendarScrollChecks (\w+)\]' (passed|failed)",log))
+        expected_writes = not writes
+        if args.edit_and_move:
+            try:
+                local, move1, move2 = [write['body'] for write in writes[:-1]]
+                assert writes[-1] == {'method': 'DELETE', 'path': held_event_path + '/movable'}
+                assert local == {'location':'Invented meeting room'}
+                starts = [datetime.datetime.fromisoformat(move['start']) for move in (move1,move2)]
+                for move, start in zip((move1,move2),starts):
+                    assert set(move) == {'start','end'}
+                    assert datetime.datetime.fromisoformat(move['end']) - start == datetime.timedelta(hours=1)
+                today = datetime.datetime.now(ZoneInfo('Europe/Berlin')).date()
+                assert starts[0].date() == today and (starts[0].hour,starts[0].minute) == (10,30)
+                assert abs((starts[1].date()-today).days) == 1
+                expected_writes = True
+            except (ValueError, KeyError, AssertionError):
+                expected_writes = False
+        if args.tasks:
+            expected_writes = writes == [{'method':'PATCH','path':'/demo/api/v1/tasks/t-late','body':{'completed':True}}]
+        if args.edit_recurrence:
+            expected_writes = writes == [
+                {'method':'PATCH', 'path':held_event_path + '/movable', 'body':body}
+                for body in [
+                    {'all_day': True}, {'all_day': False}, {'repeat': 'weekly'},
+                    {'repeat': 'custom', 'rule': 'FREQ=WEEKLY;BYDAY=TU,TH'}, {'repeat': 'never'}]
+            ]
+        if args.swipe_and_hold:
+            expected_days = {'Invented Month hold': 14, 'Invented Year hold': 16}
+            today = datetime.datetime.now(ZoneInfo('Europe/Berlin')).date()
+            for write in writes:
+                body = write.get('body', {})
+                day = expected_days.pop(body.get('title'), None)
+                try:
+                    start_time = datetime.datetime.fromisoformat(body['start']).astimezone(ZoneInfo('Europe/Berlin'))
+                    end_time = datetime.datetime.fromisoformat(body['end']).astimezone(ZoneInfo('Europe/Berlin'))
+                    assert write['method'] == 'POST' and write['path'] == held_event_path
+                    assert day and start_time.date() == today.replace(day=day)
+                    assert start_time.time() == datetime.time(9) and end_time - start_time == datetime.timedelta(hours=1)
+                except (AssertionError, KeyError, TypeError, ValueError):
+                    break
+            else:
+                expected_writes = not expected_days
+        elif args.verify_create:
+            expected_writes = False
+            if len(writes) == 1 and writes[0]['method'] == 'POST' and writes[0]['path'] == held_event_path:
+                body = writes[0]['body']
+                try:
+                    start_time = datetime.datetime.fromisoformat(body['start'])
+                    end_time = datetime.datetime.fromisoformat(body['end'])
+                    expected_writes = (body.get('title') == 'Invented held-time event'
+                        and start_time.tzinfo is not None and end_time.tzinfo is not None
+                        and start_time.hour == 12 and start_time.minute in (0, 15, 30)
+                        and end_time - start_time == datetime.timedelta(hours=1))
+                except (KeyError, TypeError, ValueError):
+                    pass
+        report = {'revision':subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
+            'dirty':bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT).strip()),
+            'appSHA256':hashlib.sha256((products/'Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib').read_bytes()).hexdigest(),
+            'fixture':fixture,'coverage':'swipe-and-hold' if args.swipe_and_hold else 'pinch' if args.pinch else 'read-recovery' if args.read_recovery else 'year' if args.year else 'year-schedule' if args.year_schedule else 'month' if args.month else 'create' if args.verify_create else 'empty-only' if args.only_empty else 'full',
+            'cases':cases,'metrics':re.findall(r'HM_CALENDAR_METRIC [^\r\n]+',log),'writes':writes,
+            'emptyReads':len(empty_reads),'recoveryReads':recovery_reads,'reviewReads':review_reads,'testExitCode':result.returncode}
+        if args.paging_cache:
+            exact = [{'from': str(first), 'to': str(last), 'warm': True} for first, last in expected_windows]
+            first, last = expected_windows[6]
+            if args.paging_cache == 'Week':     # the strip reads the whole months its days are in
+                first = first.replace(day=1)
+                last = (last.replace(day=28) + datetime.timedelta(days=4)).replace(day=1) - datetime.timedelta(days=1)
+            expected_reads = (paging_warmed.is_set() and all(read not in exact for read in paging_reads)
+                              and paging_reads[0] == {'from': str(first), 'to': str(last), 'warm': False})
+            report.update(coverage='paging-cache', pagingReads=paging_reads)
+        else:
+            expected_reads = len(recovery_reads) == 3 if args.read_recovery else all(review_reads) and bool(review_reads) if args.year else bool(empty_reads) or args.tasks or args.year_schedule or args.compact or args.month or args.verify_create or args.pinch or args.edit_and_move or args.edit_recurrence
+        report['passed'] = ((args.allow_dirty or not report['dirty']) and result.returncode==0 and set(cases)==expected and all(v=='passed' for v in cases.values()) and expected_writes and expected_reads)
+        (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+        print(json.dumps(report)); return 0 if report['passed'] else 1
+
+if __name__=='__main__': raise SystemExit(main())

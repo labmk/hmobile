@@ -1,0 +1,17 @@
+#!/bin/sh
+# Writes the repo's VERSION into the built Info.plist (M-54). VERSION is x.yy.z (hmkit §8b).
+# The marketing version drops the middle's leading zero (0.05.1 -> 0.5.1): Apple compares each
+# position as an integer, so the padded and unpadded forms order the same, and the unpadded one is
+# what App Store Connect shows. The build number is the digits without dots (0.05.1 -> 51); the
+# width is fixed, so it only ever grows, and it continues the old one-digit numbers (0.5.0 -> 50).
+set -eu
+v=$(cat "$SRCROOT/../VERSION")
+plist="$TARGET_BUILD_DIR/$INFOPLIST_PATH"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $(echo "$v" | sed 's/\.0\([0-9]\)\./.\1./')" "$plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $(echo "$v" | tr -d . | sed 's/^0*//;s/^$/0/')" "$plist"
+# Xcode synthesizes CFBundleName from PRODUCT_NAME, overriding the input plist.
+# System authentication consent reads that key. Keep product paths and bundle ids stable.
+if [ "${WRAPPER_EXTENSION:-}" = "app" ]; then
+    /usr/libexec/PlistBuddy -c "Set :CFBundleName HMC" "$plist"
+fi
+touch "$DERIVED_FILE_DIR/version.stamp"

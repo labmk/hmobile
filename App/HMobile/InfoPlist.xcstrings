@@ -1,0 +1,121 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "NSCameraUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC fotografiert mit der Kamera Dokumente und Karten, die du an eine App senden möchtest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC uses the camera to photograph documents and cards you choose to send to an app."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC снимает камерой документы и карты, которые вы отправляете в приложение."
+          }
+        }
+      }
+    },
+    "NSLocalNetworkUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC spricht im Heimnetz mit deinem Heimserver und seinen Apps."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC talks to your home server and its apps on the home network."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC связывается с вашим домашним сервером и его приложениями в домашней сети."
+          }
+        }
+      }
+    },
+    "NSLocationWhenInUseUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC merkt sich, wo du eine Karte scannst, zentriert auf Wunsch eine Fotokarte auf dich und kann deinen Standort im Reise-Widget zeigen, wenn du das einschaltest."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC notes where you scan a card, centers a photo map on you when you ask, and can show your location on the Trip widget map when you turn it on."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC запоминает, где вы сканируете карту, по запросу центрирует карту фото на вас и может показывать вашу геопозицию в виджете поездки, если вы это включите."
+          }
+        }
+      }
+    },
+    "NSPhotoLibraryAddUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC sichert Bilder und Videos, die du auswählst, in deiner Mediathek."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC saves pictures and videos you choose to your library."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC сохраняет в медиатеку выбранные вами картинки и видео."
+          }
+        }
+      }
+    },
+    "NSPhotoLibraryUsageDescription" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC lädt ausgewählte Alben auf deinen Heimserver und gleicht HMFoto-Sammlungen mit Fotos ab, wenn das eingeschaltet ist."
+          }
+        },
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC uploads selected albums to your home server and syncs HMFoto collections into Photos when enabled."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "HMC загружает выбранные альбомы на ваш домашний сервер и, если включено, синхронизирует коллекции HMFoto с Фото."
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

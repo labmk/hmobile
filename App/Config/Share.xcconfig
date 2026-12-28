@@ -1,0 +1,23 @@
+// HMShare, the share extension (docs/architecture.md). Not Base.xcconfig: that one carries the
+// app's launch screen, scene manifest and background modes, which an extension must not declare.
+SDKROOT = iphoneos
+SUPPORTED_PLATFORMS = iphoneos iphonesimulator
+IPHONEOS_DEPLOYMENT_TARGET = 17.0
+TARGETED_DEVICE_FAMILY = 1
+SWIFT_VERSION = 6.0
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_ENTITLEMENTS = Config/Shared.entitlements
+SKIP_INSTALL = YES
+ENABLE_USER_SCRIPT_SANDBOXING = NO
+GENERATE_INFOPLIST_FILE = YES
+INFOPLIST_FILE = Config/Share-Info.plist
+INFOPLIST_KEY_CFBundleDisplayName = HMC
+MARKETING_VERSION = 0.0.0
+CURRENT_PROJECT_VERSION = 0
+HM_BUNDLE_ID = com.arzumani.hmobile
+
+#include? "Local.xcconfig"
+
+// After Local.xcconfig, which may set the app's PRODUCT_BUNDLE_IDENTIFIER.
+PRODUCT_NAME = HMShare
+PRODUCT_BUNDLE_IDENTIFIER = $(HM_BUNDLE_ID).share

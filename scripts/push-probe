@@ -1,0 +1,58 @@
+#!/usr/bin/env python3
+"""The Notifications switch, registration and a tapped message, on the pinned mock and simctl push."""
+import argparse, json, os, pathlib, plistlib, re, runpy, subprocess
+from urllib.parse import urlsplit, parse_qs
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = os.environ.get('HM_SIMULATOR_UDID', 'EFCF49F6-4A74-422E-B934-E97F234238B9')
+APP = 'com.arzumani.hmobile'
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--runner', type=pathlib.Path, required=True, help='derived data of HMobilePinch build-for-testing')
+    p.add_argument('--output', type=pathlib.Path, required=True)
+    args = p.parse_args()
+    out = args.output.resolve(); out.mkdir()
+
+    def configure(mock):
+        original = mock.H.do_GET
+
+        def get(h):
+            url = urlsplit(h.path)
+            if not url.path.startswith('/__push/'): return original(h)
+            q = parse_qs(url.query)
+            action = url.path.rsplit('/', 1)[-1]
+            if action == 'reset':
+                mock.HMC_PUSH.clear(); mock.PUSH_PLATFORMS[:] = q.get('platforms', [])
+            elif action == 'send':
+                message = {'aps': {'alert': {'title': q['title'][0], 'body': 'Invented reason'}, 'sound': 'default'},
+                           'hm': {'kind': 'attention', 'key': q['key'][0]}}
+                subprocess.run(['xcrun', 'simctl', 'push', DEVICE, APP, '-'], input=json.dumps(message).encode(),
+                               check=True, stdout=subprocess.DEVNULL)
+            return h.send(200, [{k: row[k] for k in ('handle', 'environment', 'name')} for row in mock.HMC_PUSH.values()])
+        mock.H.do_GET = get
+
+    start = runpy.run_path(str(ROOT / 'scripts/pinch-fixture.py'))['start']
+    helpers = runpy.run_path(str(ROOT / 'scripts/pinch-probe'))
+    with start(ROOT, out, 'three', configure=configure) as (origin, _):
+        products = args.runner.resolve() / 'Build/Products'
+        config = helpers['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()), products)
+        target = list(helpers['xctestrun_targets'](config))[0]
+        target.setdefault('TestingEnvironmentVariables', {})['HM_PUSH_PORT'] = origin.rsplit(':', 1)[1]
+        target['UITargetAppPath'] = str(products / 'Debug-iphonesimulator/HMobile.app')
+        path = out / 'push.xctestrun'; path.write_bytes(plistlib.dumps(config))
+        subprocess.run(['xcrun', 'simctl', 'uninstall', DEVICE, APP], capture_output=True)
+        subprocess.run(['xcrun', 'simctl', 'install', DEVICE, target['UITargetAppPath']], check=True)
+        subprocess.run(['xcrun', 'simctl', 'privacy', DEVICE, 'revoke', 'photos', APP], check=True)
+        with (out / 'test.log').open('w') as log:
+            r = subprocess.run(['xcodebuild', 'test-without-building', '-xctestrun', str(path), '-destination',
+                                'platform=iOS Simulator,id=' + DEVICE, '-parallel-testing-enabled', 'NO',
+                                '-collect-test-diagnostics', 'never', '-only-testing:HMobilePinchUITests/PushChecks',
+                                '-resultBundlePath', str(out / 'push.xcresult')], stdout=log, stderr=subprocess.STDOUT)
+    cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.PushChecks (\w+)\]' (passed|failed)", (out / 'test.log').read_text()))
+    passed = r.returncode == 0 and len(cases) == 3 and set(cases.values()) == {'passed'}
+    print(json.dumps({'passed': passed, 'cases': cases}))
+    return 0 if passed else 1
+
+
+if __name__ == '__main__': raise SystemExit(main())

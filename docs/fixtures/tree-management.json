@@ -1,0 +1,127 @@
+{
+  "kind": "tree",
+  "title": {
+    "en": "Trees",
+    "ru": "\u0414\u0435\u0440\u0435\u0432\u044c\u044f",
+    "hy": "\u053e\u0561\u057c\u0565\u0580"
+  },
+  "icon": "tree",
+  "list": {
+    "path": "api/hm/manage/trees",
+    "page": "none"
+  },
+  "detail": {
+    "path": "api/hm/manage/trees/{id}"
+  },
+  "fields": [
+    {
+      "key": "name",
+      "type": "text",
+      "role": "title",
+      "label": {
+        "en": "Name",
+        "ru": "\u041d\u0430\u0437\u0432\u0430\u043d\u0438\u0435"
+      }
+    },
+    {
+      "key": "people",
+      "type": "number",
+      "role": "subtitle",
+      "label": {
+        "en": "People",
+        "ru": "\u041b\u044e\u0434\u0435\u0439"
+      }
+    },
+    {
+      "key": "role",
+      "type": "enum",
+      "choices": [
+        "owner",
+        "editor",
+        "viewer"
+      ],
+      "label": {
+        "en": "Your role",
+        "ru": "\u0412\u0430\u0448\u0430 \u0440\u043e\u043b\u044c"
+      }
+    },
+    {
+      "key": "archived",
+      "type": "bool",
+      "label": {
+        "en": "Archived",
+        "ru": "\u0412 \u0430\u0440\u0445\u0438\u0432\u0435"
+      }
+    },
+    {
+      "key": "open_to_linking",
+      "type": "bool",
+      "label": {
+        "en": "Open to linking",
+        "ru": "\u041e\u0442\u043a\u0440\u044b\u0442\u043e \u0434\u043b\u044f \u0441\u0432\u044f\u0437\u0435\u0439"
+      }
+    }
+  ],
+  "layouts": [
+    "list"
+  ],
+  "actions": [
+    {
+      "id": "new",
+      "label": {
+        "en": "Create a tree",
+        "ru": "\u0421\u043e\u0437\u0434\u0430\u0442\u044c \u0434\u0435\u0440\u0435\u0432\u043e",
+        "hy": "\u054d\u057f\u0565\u0572\u056e\u0565\u056c \u056e\u0561\u057c"
+      },
+      "method": "POST",
+      "path": "api/hm/manage/trees",
+      "form": [
+        {
+          "key": "name",
+          "type": "string",
+          "label": "Name"
+        }
+      ]
+    },
+    {
+      "id": "edit",
+      "label": {
+        "en": "Rename",
+        "ru": "\u041f\u0435\u0440\u0435\u0438\u043c\u0435\u043d\u043e\u0432\u0430\u0442\u044c"
+      },
+      "method": "PATCH",
+      "path": "api/hm/manage/trees/{id}",
+      "form": [
+        {
+          "key": "name",
+          "type": "string",
+          "label": "Name"
+        },
+        {
+          "key": "open_to_linking",
+          "type": "bool",
+          "label": "Open to linking",
+          "help": "May take part in proposals to link people across trees"
+        }
+      ]
+    },
+    {
+      "id": "archive",
+      "label": {
+        "en": "Archive",
+        "ru": "\u0412 \u0430\u0440\u0445\u0438\u0432"
+      },
+      "method": "POST",
+      "path": "api/hm/manage/trees/{id}/archive"
+    },
+    {
+      "id": "unarchive",
+      "label": {
+        "en": "Unarchive",
+        "ru": "\u0412\u0435\u0440\u043d\u0443\u0442\u044c \u0438\u0437 \u0430\u0440\u0445\u0438\u0432\u0430"
+      },
+      "method": "POST",
+      "path": "api/hm/manage/trees/{id}/unarchive"
+    }
+  ]
+}

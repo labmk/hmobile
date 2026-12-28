@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Verify cold airplane-mode use and one replay through the pinned HMC mock."""
+import argparse
+import datetime
+import pathlib
+import plistlib
+import runpy
+import subprocess
+import sys
+import threading
+import urllib.parse
+from zoneinfo import ZoneInfo
+root = pathlib.Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--device", required=True, help="UDID of a disposable, booted Simulator")
+parser.add_argument("--runner", required=True, type=pathlib.Path, help="HMobilePinch build-for-testing DerivedData")
+parser.add_argument("--output", required=True, type=pathlib.Path, help="New evidence directory")
+parser.add_argument("--renamed-calendar", action="store_true", help="Cold-open a named HMBI install from sync")
+parser.add_argument("--calendar-range", action="store_true", help="Check exact paged overlap and timed selection offline")
+parser.add_argument("--startup", action="store_true", help="Hold the launcher response during a signed-in cold start")
+parser.add_argument("--storage", action="store_true", help="Remove the copy with a change unsent, send it, keep a copy again (hmobile#467)")
+args = parser.parse_args()
+runner, output, sim = args.runner.resolve(), args.output.resolve(), args.device
+output.mkdir()
+state = {"offline": False, "applied": 0}
+launcher = threading.Event()
+launcher.set()
+
+def configure_calendar(mock):
+    occurrence = {
+        "kind": "occurrence", "title": {"en": "Calendar"},
+        "list": {"path": "api/v1/occurrences", "histogram": True, "page": "none"},
+        "detail": {"path": "api/v1/occurrences/{id}"},
+        "fields": [{"key": "title", "type": "text", "role": "title"},
+                   {"key": "start", "type": "datetime", "role": "date"},
+                   {"key": "end", "type": "datetime"},
+                   {"key": "description", "type": "text", "label": {"en": "Description"}}],
+        "layouts": ["custom:demo.calendar", "list"],
+    }
+    if args.calendar_range:
+        occurrence["list"].update(page="cursor", range={"end": "end", "days": 366})
+    mock.DEMO_CONTRACT.update(
+        name="HMbi", contract="2.26" if args.calendar_range else "2.25", entities=["occurrence"],
+        sync={"url": "api/v1/sync", "kinds": ["occurrence"], "window": {"occurrence": 365}},
+    )
+    mock.DEMO_VIEWS["entities"] = [occurrence]
+    mock.DEMO_PATHS = {occurrence["list"]["path"]: occurrence}
+    starts = datetime.datetime.now(ZoneInfo("Europe/Berlin")).replace(hour=9, minute=0, second=0, microsecond=0)
+    mock.DEMO_CONTENT["occurrence"] = [{
+        "id": "carried-calendar", "title": "Invented carried appointment", "start": starts.isoformat(),
+        "end": (starts + datetime.timedelta(hours=1)).isoformat(),
+        "description": "Invented calendar detail",
+    }]
+    if args.calendar_range:
+        long_start = (starts - datetime.timedelta(days=95)).replace(hour=0)
+        long_end = (starts + datetime.timedelta(days=1)).replace(hour=0)
+        mock.DEMO_CONTENT["occurrence"].append({
+            "id": "long-range", "title": "Invented exhibition", "start": long_start.isoformat(),
+            "end": long_end.isoformat(), "all_day": True,
+        })
+        mock.sync_bump("hm://demo/occurrence/long-range")
+        state["range_reads"] = []
+    mock.sync_bump("hm://demo/occurrence/carried-calendar")
+    apps = mock.hmc_apps
+    mock.hmc_apps = lambda sub: [{**row, "product": "hmbi"} for row in apps(sub)]
+    state["offline_business_reads"] = 0
+
+def configure(mock):
+    if args.renamed_calendar or args.calendar_range:
+        configure_calendar(mock)
+    else:
+        mock.DEMO_VIEWS["entities"] = [mock.DEMO_PATHS["api/v1/notes"]]
+        mock.DEMO_ITEMS["1"]["label"] = "Fixture carried note"
+    if args.startup:
+        mock.HMC_HOME["alice"] = {"order": [], "default": "demo"}
+        state["held_home_reads"] = 0
+    old_get, old_patch = mock.H.do_GET, mock.H.do_PATCH
+    def disconnect(handler):
+        try:
+            handler.connection.shutdown(2)
+        except OSError:
+            pass
+        handler.connection.close()
+    def get(handler):
+        path = handler.path.split("?")[0]
+        if path.startswith("/__offline/"):
+            operation = path.rsplit("/", 1)[1]
+            if operation == "hold-home": launcher.clear()
+            if operation == "release-home": launcher.set()
+            if operation == "offline": state["offline"] = True
+            if operation == "online": state["offline"] = False
+            if operation == "replayed":
+                if state["applied"] != 1 or "updated offline" not in mock.DEMO_ITEMS["1"]["label"]:
+                    return handler.send(409, state)
+            return handler.send(200, state)
+        if path == "/_hmc/api/apps" and not launcher.is_set():
+            state["held_home_reads"] += 1
+            launcher.wait(25)
+        if state["offline"]:
+            if (args.renamed_calendar or args.calendar_range) and path.startswith("/demo/api/v1/occurrences/"):
+                state["offline_business_reads"] += 1
+            return disconnect(handler)
+        if args.calendar_range and path == "/demo/api/v1/occurrences":
+            query = urllib.parse.parse_qs(urllib.parse.urlsplit(handler.path).query)
+            if set(query) - {"from", "to", "after", "limit"} or not {"from", "to"} <= set(query):
+                return handler.send(400, {"error": "Expected an exact Calendar window"})
+            first, last = query["from"][0], query["to"][0]
+            after = query.get("after", [None])[0]
+            state["range_reads"].append([first, last, after])
+            today = datetime.datetime.now(ZoneInfo("Europe/Berlin")).date().isoformat()
+            rows = {r["id"]: r for r in mock.DEMO_CONTENT["occurrence"]}
+            present = first <= today <= last
+            items = [] if not present else [rows["carried-calendar" if after else "long-range"]]
+            return handler.send(200, {"items": items, "next": "two" if present and not after else None})
+        return old_get(handler)
+    def patch(handler):
+        if state["offline"]: return disconnect(handler)
+        before = mock.SYNC["rev"]
+        old_patch(handler)
+        if mock.SYNC["rev"] != before: state["applied"] += 1
+    mock.H.do_GET, mock.H.do_PATCH = get, patch
+    for method in ("POST", "PUT", "DELETE"):
+        orig = getattr(mock.H, "do_" + method)
+        def block(handler, orig=orig):
+            if state["offline"]: return disconnect(handler)
+            return orig(handler)
+        setattr(mock.H, "do_" + method, block)
+helpers = runpy.run_path(str(root / "scripts/pinch-probe"))
+fixture = runpy.run_path(str(root / "scripts/pinch-fixture.py"))
+with fixture["start"](root, output, "three", configure=configure) as (origin, _):
+    products = runner / "Build/Products"
+    config = helpers["expand_testroot"](plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes()), products)
+    target = list(helpers["xctestrun_targets"](config))[0]
+    target.setdefault("TestingEnvironmentVariables", {})["HM_OFFLINE_ADDRESS"] = origin.removeprefix("http://")
+    run = output / "offline.xctestrun"
+    run.write_bytes(plistlib.dumps(config))
+    app = products / "Debug-iphonesimulator/HMobile.app"
+    subprocess.run(["xcrun", "simctl", "uninstall", sim, "com.arzumani.hmobile"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    subprocess.run(["xcrun", "simctl", "install", sim, str(app)], check=True)
+    subprocess.run(["xcrun", "simctl", "privacy", sim, "revoke", "photos", "com.arzumani.hmobile"], check=True)
+    test = ("testRemovedCopyKeepsAndSendsItsChange" if args.storage
+            else "testCachedFirstAppBeforeLauncherRefresh" if args.startup
+            else "testCalendarRangeAndTimedOfflineTap" if args.calendar_range
+            else "testRenamedCalendarColdOpen" if args.renamed_calendar else "testColdAirplaneMode")
+    with (output / "test.log").open("w") as log:
+        result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run), "-destination",
+            "platform=iOS Simulator,id="+sim, "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never",
+            "-only-testing:HMobilePinchUITests/OfflineModeChecks/" + test, "-resultBundlePath",str(output/"offline.xcresult")],
+            stdout=log, stderr=subprocess.STDOUT)
+    (output / "replay.txt").write_text(str(state) + "\n")
+    fixture_verified = (not args.startup or state["held_home_reads"] > 0) and (
+        not (args.renamed_calendar or args.calendar_range) or state["offline"] and state["offline_business_reads"] == 0)
+    if args.calendar_range:
+        reads = state["range_reads"]
+        fixture_verified = fixture_verified and any([a, b, None] in reads for a, b, cursor in reads if cursor == "two")
+    sys.exit(result.returncode or (0 if fixture_verified else 1))

@@ -1,0 +1,25 @@
+#!/usr/bin/env swift
+// Renders HMC's green triangle (HMC app/static/icon.svg) on a full-bleed white square.
+// iOS masks the corners. Run from the repo root: App/Config/make-icon
+import AppKit
+
+let out = "App/HMobile/Assets.xcassets/AppIcon.appiconset/AppIcon.png"
+let px = 1024
+let unit = CGFloat(px) / 512
+let ctx = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+                    space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
+func rgb(_ v: UInt32) -> CGColor {
+    CGColor(srgbRed: CGFloat(v >> 16 & 0xff) / 255, green: CGFloat(v >> 8 & 0xff) / 255, blue: CGFloat(v & 0xff) / 255, alpha: 1)
+}
+ctx.setFillColor(rgb(0xffffff))
+ctx.fill(CGRect(x: 0, y: 0, width: px, height: px))
+// SVG y runs down, Core Graphics up.
+ctx.setFillColor(rgb(0x3da68c))
+ctx.move(to: CGPoint(x: 380 * unit, y: (512 - 72) * unit))
+ctx.addLine(to: CGPoint(x: 425 * unit, y: (512 - 356) * unit))
+ctx.addLine(to: CGPoint(x: 84 * unit, y: (512 - 439) * unit))
+ctx.closePath()
+ctx.fillPath()
+let rep = NSBitmapImageRep(cgImage: ctx.makeImage()!)
+try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: out))
+print(out)

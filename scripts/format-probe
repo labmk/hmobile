@@ -1,0 +1,28 @@
+#!/usr/bin/env python3
+"""Synthetic native date/time acceptance for hmobile#121."""
+import argparse,pathlib,runpy,subprocess,plistlib,json
+p=argparse.ArgumentParser(description=__doc__)
+p.add_argument('--output',type=pathlib.Path,required=True)
+p.add_argument('--runner',type=pathlib.Path,required=True)
+a=p.parse_args()
+root=pathlib.Path(__file__).resolve().parents[1];out=a.output.resolve();out.mkdir()
+def configure(mock):
+ e=mock.DEMO_VIEWS['entities'][0]
+ for f in e['fields']:
+  if f['key']=='taken':f['type']='datetime'
+ e['actions']=[{'id':'date','label':{'en':'Change date'},'method':'POST','path':'api/v1/photos/{id}/date','form':[{'key':'taken','type':'datetime','label':'Date'}]}]
+ mock.DEMO_CONTENT['photo'][0]['taken']='2026-10-25T14:05:00Z'
+start=runpy.run_path(str(root/'scripts/pinch-fixture.py'))['start']
+with start(root,out,'three',configure=configure) as (origin,metadata):
+ products=a.runner.resolve()/'Build/Products'
+ p=next(products.glob('HMobilePinch_*.xctestrun'));config=plistlib.loads(p.read_bytes())
+ helpers=runpy.run_path(str(root/'scripts/pinch-probe'));config=helpers['expand_testroot'](config,products)
+ t=list(helpers['xctestrun_targets'](config))[0];t.setdefault('TestingEnvironmentVariables',{}).update(HM_FORMAT_PORT=origin.rsplit(':',1)[1])
+ t['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app')
+ p=out/'format.xctestrun';p.write_bytes(plistlib.dumps(config))
+ dev='EFCF49F6-4A74-422E-B934-E97F234238B9'
+ for args in [['uninstall',dev,'com.arzumani.hmobile'],['install',dev,t['UITargetAppPath']],['privacy',dev,'revoke','photos','com.arzumani.hmobile']]:subprocess.run(['xcrun','simctl']+args,stdout=subprocess.DEVNULL,check=args[0]!='uninstall')
+ with (out/'test.log').open('w') as log:
+  r=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(p),'-destination','platform=iOS Simulator,id='+dev,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/EuropeanFormatChecks','-resultBundlePath',str(out/'format.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+ print('UI exit',r.returncode)
+ raise SystemExit(r.returncode)

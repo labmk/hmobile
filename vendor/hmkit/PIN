@@ -1,0 +1,6 @@
+hmkit 6.15.1 @ afc5f560999a5300f4d957c10a2b6f0ad03f079e
+
+The hmkit tools the forge CI runs, pinned. hmkit is private and a CI job token reads only this
+repository, so the job cannot fetch them (hmkit guardrails.md, CI). Re-copy on purpose from the
+commit above, never edit here: tools/version-check.
+The contract pin is separate: contract/<x.y>/PIN, checked against hmkit by scripts/test on the Mac.

@@ -1,0 +1,216 @@
+#!/usr/bin/env python3
+"""HMFoto controls against invented loopback state with independent read/write capture."""
+import argparse, hashlib, json, pathlib, plistlib, re, runpy, subprocess, threading
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--output", type=pathlib.Path, required=True)
+    p.add_argument("--runner", type=pathlib.Path, required=True)
+    p.add_argument("--date-order", action="store_true")
+    p.add_argument("--viewer-actions", choices=["sparse", "crowded"])
+    p.add_argument("--large", action="store_true")
+    p.add_argument("--device", default=DEVICE)
+    p.add_argument("--generic-filters", action="store_true")
+    p.add_argument("--ink", choices=["blue", "vermilion", "cyan", "fallback"])
+    p.add_argument("--appearance", choices=["light", "dark"], default="light")
+    p.add_argument("--scheme", choices=["light", "dark"])
+    args = p.parse_args()
+    if sum(bool(flag) for flag in (args.ink, args.date_order, args.generic_filters, args.viewer_actions)) > 1:
+        p.error("Select one fixture")
+    out = args.output.resolve(); out.mkdir()
+    writes, reads = [], []
+    release_action = threading.Event()
+    def configure(mock):
+        import copy
+        if args.ink:
+            mock.DEMO_VIEWS.pop("theme", None)
+            theme = {}
+            accents = {"blue":"#2f5d8f", "vermilion":"#ff543a", "cyan":"#00e5ff"}
+            if args.ink in accents: theme["accent"] = accents[args.ink]
+            if args.scheme: theme["scheme"] = args.scheme
+            if theme: mock.DEMO_VIEWS["theme"] = theme
+        mock.DEMO_CONTRACT.update(app="hmfoto", name="HMFoto")
+        photo = mock.DEMO_VIEWS["entities"][0]
+        photo["title"] = {"en": "Photographs"}
+        photo["list"].update(search=True, random=True, histogram=True, filters=[{"key": "favorite"}, {"key": "place"}])
+        photo["layouts"] = ["gallery", "map"]
+        photo["actions"] = [{"id": "date", "label": {"en": "Change date"}, "method": "POST", "path": "api/v1/photos/date", "many": True, "form": [{"key": "taken", "type": "date", "label": "Date"}]}]
+        photo["fields"].append({"key": "at", "type": "geo", "role": "geo"})
+        if not args.date_order:
+            photo["fields"].append({"key": "label", "type": "enum", "choices": ["art", "food"], "label": {"en": "Label"}})
+            photo["list"]["filters"].append({"key": "label"})
+        if args.viewer_actions:
+            photo["actions"] += [
+                {"id": "favorite", "label": {"en": "Favorite"}, "method": "POST", "path": "api/v1/photos/{id}/favorite",
+                 "form": [{"key": "favorite", "type": "bool", "label": "Favorite"}]},
+                {"id": "describe", "label": {"en": "Describe"}, "method": "POST", "path": "api/v1/photos/{id}/describe"},
+            ]
+            if args.viewer_actions == "crowded":
+                photo["actions"] += [
+                    {"id": f"extra-{i}", "label": {"en": f"Fixture action {i}"}, "method": "POST",
+                     "path": f"api/v1/photos/{{id}}/fixture-{i}"}
+                    for i in range(1, 7)
+                ] + [
+                    {"id": "delete", "label": {"en": "Delete original"}, "method": "DELETE", "path": "api/v1/photos/{id}"},
+                    {"id": "delete_device", "label": {"en": "Delete device copy"}, "method": "DELETE",
+                     "path": "api/v1/photos/{id}/device-copy"},
+                ]
+        if not (args.viewer_actions or args.date_order or args.generic_filters or args.ink):
+            # HMFoto's own set: more actions than a phone's width holds in words (hmobile#523).
+            text = [{"key": "description", "type": "string", "label": "Description"}]
+            title = [{"key": "title", "type": "string", "label": "Title"}]
+            photo["actions"] = [
+                {"id": "edit", "label": {"en": "Edit"}, "method": "PATCH", "path": "api/v1/photos/{id}", "form": text},
+                {"id": "report", "label": {"en": "Report a problem"}, "method": "POST", "path": "api/v1/photos/{id}/report", "form": text},
+                {"id": "describe", "label": {"en": "Describe"}, "method": "PATCH", "path": "api/v1/photos/{id}", "form": text},
+                {"id": "delete", "label": {"en": "Delete"}, "method": "DELETE", "path": "api/v1/photos/{id}"},
+            ] + photo["actions"] + [
+                {"id": "album-add", "label": {"en": "Add to album"}, "method": "POST", "path": "api/v1/albums/add", "many": True, "form": title},
+                {"id": "album-new", "label": {"en": "Album from selection"}, "method": "POST", "path": "api/v1/albums/new", "many": True, "form": title}]
+        if not args.date_order: photo["map"] = {"path": "api/v1/photos-map"}   # 1.61 map index
+        if args.date_order:
+            mock.DEMO_VIEWS["theme"] = {"scheme": "dark" if args.large else "light"}
+            photo["list"].update(order=True, filters=[{"key": "album", "path": "api/v1/albums"}, {"key": "favorite"}])
+            photo["list"].pop("page", None)
+            mock.DEMO_CONTENT["photo"] = [dict(mock.DEMO_CONTENT["photo"][0], id="p"+str(i), caption="Pattern "+str(i), taken="2026-01-"+str(i).zfill(2)) for i in range(1,13)]
+            mock.DEMO_ALBUMS = [{"id":"a1","title":"Invented album"}, {"id":"a2","title":"Other album"}]
+            mock.DEMO_PHOTO_ALBUM = {"p"+str(i): "a1" if i<=3 else "a2" for i in range(1,13)}
+            original_list = mock.demo_list
+            def small_pages(entity, sub, query):
+                return original_list(entity, sub, dict(query, limit="5"))
+            mock.demo_list = small_pages
+        for i, item in enumerate(mock.DEMO_CONTENT["photo"]):
+            item.update(favorite=i in [0, 2], place="hm://demo/place/c1", at={"lat": 50, "lon": 10})
+            if not args.date_order: item["taken"] = str(2026-i%4)+"-01-01"
+        place = {"kind":"place", "title":{"en":"Places"}, "icon":"place", "list":{"path":"api/v1/places", "page":"none"}, "detail":{"path":"api/v1/places/{id}"}, "fields":[{"key":"name","type":"text","role":"title"},{"key":"at","type":"geo","role":"geo"}], "layouts":["list"]}
+        mock.DEMO_VIEWS["entities"].append(place)
+        mock.DEMO_CONTENT["place"] = [{"id":"c1","name":"Invented place", "at":{"lat":50,"lon":10}}]
+        if not (args.generic_filters or args.date_order):
+            for i, item in enumerate(mock.DEMO_CONTENT["photo"]): item["label"] = "food" if i % 2 else "art"
+            title = [{"key": "title", "type": "string", "label": "Title"}]
+            mock.DEMO_VIEWS["entities"].append({"kind": "collection", "title": {"en": "Albums"}, "list": {"path": "api/v1/collections", "page": "cursor"},
+                "detail": {"path": "api/v1/collections/{id}"}, "layouts": ["list"],
+                "fields": [{"key": "title", "type": "text", "role": "title"}, {"key": "count", "type": "number", "role": "subtitle"}],
+                "actions": [{"id": "create", "label": {"en": "New album"}, "method": "POST", "path": "api/v1/collections", "form": title},
+                            {"id": "rename", "label": {"en": "Rename"}, "method": "PATCH", "path": "api/v1/collections/{id}", "form": title}]})
+            mock.DEMO_CONTENT["collection"] = [{"id": f"k{i}", "title": f"Invented album {i}", "count": i} for i in range(1, 4)]
+        mock.DEMO_PATHS = {e["list"]["path"]: e for e in mock.DEMO_VIEWS["entities"]}
+        if args.generic_filters:
+            mock.DEMO_CONTRACT.update(app="demo", name="HMdemo")
+            mock.DEMO_VIEWS["theme"] = {"accent": "#00e5ff" if args.appearance == "light" else "#2f5d8f"}
+            photo["list"]["filters"] = [{"key": "favorite"}, {"key": "review"}]
+            photo["list"]["random"] = False
+            photo["fields"].append({"key": "review", "type": "enum",
+                "label": {"en": "Review status", "de": "Ausführlicher Überprüfungsstatus"},
+                "choices": ["needs further review", "approved"]})
+            for row in mock.DEMO_CONTENT["photo"]:
+                row["review"] = "needs further review"
+        original_get, original_post = mock.H.do_GET, mock.H.do_POST
+        def get(handler):
+            if handler.path == "/__viewer/release":
+                release_action.set()
+                return handler.send(200, {})
+            if handler.path.startswith("/demo/api/v1/photos"):
+                reads.append(handler.path)
+            if handler.path == "/demo/api/v1/photos-map":
+                # Places reads every placed photo here, ETag and 304 as the mock's places-map.
+                import hashlib as h
+                rows = [{"id": p["id"], "geo": p["at"], "thumb": p.get("image")} for p in mock.DEMO_CONTENT["photo"] if p.get("at")]
+                tag = '"' + h.sha256(json.dumps(rows, sort_keys=True).encode()).hexdigest()[:16] + '"'
+                inm = handler.headers.get("If-None-Match")
+                reads.append(handler.path + (" 304" if inm == tag else " 200"))
+                if inm == tag:
+                    handler.send_response(304); handler.send_header("ETag", tag); handler.end_headers(); return
+                body = json.dumps({"items": rows}).encode()
+                handler.send_response(200); handler.send_header("ETag", tag)
+                handler.send_header("Content-Type", "application/json"); handler.send_header("Content-Length", str(len(body)))
+                handler.end_headers(); handler.wfile.write(body); return
+            return original_get(handler)
+        def post(handler):
+            if handler.path not in ["/_hmc/api/login", "/_hmc/api/logout", "/_hmc/api/refresh"]:
+                writes.append(handler.path)
+            if args.viewer_actions and handler.path == "/demo/api/v1/photos/p1/favorite":
+                row = next(item for item in mock.DEMO_CONTENT["photo"] if item["id"] == "p1")
+                row["favorite"] = handler.body()["favorite"]
+                return handler.send(200, row)
+            if args.viewer_actions and handler.path == "/demo/api/v1/photos/p1/describe":
+                handler.body()
+                release_action.wait(timeout=30)
+                return handler.send(409, {"error": "Invented viewer refusal"})
+            return original_post(handler)
+        if args.viewer_actions:
+            def delete(handler):
+                writes.append("DELETE " + handler.path)
+                return handler.send(403, {"error": "No deletes permitted in viewer fixture"})
+            mock.H.do_DELETE = delete
+        mock.H.do_GET, mock.H.do_POST = get, post
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    with start(ROOT, out, "three", configure=configure) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"
+        config = plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes())
+        config = helpers["expand_testroot"](config, products)
+        target = list(helpers["xctestrun_targets"](config))[0]
+        target.setdefault("TestingEnvironmentVariables", {})["HM_PHOTO_PORT"] = origin.rsplit(":", 1)[1]
+        if (args.ink or args.generic_filters or args.viewer_actions) and args.large:
+            target["TestingEnvironmentVariables"]["HM_ACCENT_LARGE"] = "1"
+        if args.viewer_actions:
+            target["TestingEnvironmentVariables"]["HM_VIEWER_ACTIONS"] = args.viewer_actions
+        if args.date_order:
+            target["TestingEnvironmentVariables"].update(HM_DATE_ORDER="1", HM_ORDER_LARGE="1" if args.large else "0")
+        target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        path = out / "photo.xctestrun"
+        path.write_bytes(plistlib.dumps(config))
+        if args.ink or args.generic_filters or args.viewer_actions:
+            subprocess.run(["xcrun","simctl","ui",args.device,"appearance",args.appearance],check=True)
+        for command in [["uninstall", args.device, "com.arzumani.hmobile"], ["install", args.device, target["UITargetAppPath"]],
+                        ["privacy", args.device, "revoke", "photos", "com.arzumani.hmobile"]]:
+            subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+        with (out / "test.log").open("w") as log:
+            skipped = [] if args.date_order or args.ink or args.generic_filters or args.viewer_actions else [
+                "-skip-testing:HMobilePinchUITests/PhotoControlsChecks/testDateDirectionPaging",
+                "-skip-testing:HMobilePinchUITests/PhotoControlsChecks/testOperationalAccent",
+                "-skip-testing:HMobilePinchUITests/PhotoControlsChecks/testGenericFilterTargets",
+                "-skip-testing:HMobilePinchUITests/PhotoControlsChecks/testViewerActions"]
+            selected = "/testViewerActions" if args.viewer_actions else "/testGenericFilterTargets" if args.generic_filters else "/testOperationalAccent" if args.ink else "/testDateDirectionPaging" if args.date_order else ""
+            result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path),
+                "-destination", "platform=iOS Simulator,id=" + args.device, "-parallel-testing-enabled", "NO",
+                "-collect-test-diagnostics", "never", "-only-testing:HMobilePinchUITests/PhotoControlsChecks" + selected,
+                *skipped, "-resultBundlePath", str(out / "photo.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        cases = re.findall(r"Test Case '-\[HMobilePinchUITests.PhotoControlsChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text())
+        report = {"revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
+            "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),
+            "appSHA256": hashlib.sha256((products / "Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib").read_bytes()).hexdigest(),
+            "cases": dict(cases), "writes": writes, "reads": reads, "testExitCode": result.returncode}
+        from urllib.parse import urlsplit, parse_qs
+        queries = [parse_qs(urlsplit(r).query) for r in reads if urlsplit(r).path == "/demo/api/v1/photos"]
+        correct = (any(q.get("q") == ["Pattern 1"] for q in queries) and any(q.get("favorite") == ["true"] for q in queries)
+            and not any("histogram" in q or "order" in q for q in queries) and not writes)
+        expected = {"testCompactControlsAndViewport", "testSearchFavoriteSelectionAndViewer", "testLargeTextControls", "testSnapshotStorage", "testBarsStepAsideWhileScrolling", "testSectionsShareOneGrid", "testSeveralPhotos"}
+        if args.date_order:
+            expected = {"testDateDirectionPaging"}
+            correct = (any(q.get("order") == ["oldest"] and q.get("after") == ["a5"] for q in queries)
+                       and all("album" not in q for q in queries)
+                       and all(q.get("order") == ["oldest"] for q in queries if q.get("after", [""])[0].startswith("a"))
+                       and all("order" not in q for q in queries if q.get("after", [""])[0].startswith("o")) and not writes)
+        if args.ink:
+            expected = {"testOperationalAccent"}
+            correct = bool(queries) and not writes
+        if args.generic_filters:
+            expected = {"testGenericFilterTargets"}
+            correct = (any(q.get("favorite") == ["true"] and q.get("review") == ["needs further review"] for q in queries)
+                       and bool(queries) and queries[-1] == {} and not writes)
+        if args.viewer_actions:
+            expected = {"testViewerActions"}
+            correct = writes == ["/demo/api/v1/photos/p1/favorite", "/demo/api/v1/photos/p1/describe"]
+        if not args.date_order and not args.ink and not args.generic_filters and not args.viewer_actions:
+            # Places drew from the index, and never paged the photo list for its pins.
+            correct = correct and "/demo/api/v1/photos-map 200" in reads and "/demo/api/v1/photos-map 304" in reads
+        report["independentRequests"] = correct
+        report["passed"] = (not report["dirty"] and result.returncode == 0
+            and set(report["cases"]) == expected
+            and all(v == "passed" for v in report["cases"].values()) and correct)
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps(report)); return 0 if report["passed"] else 1
+if __name__ == "__main__": raise SystemExit(main())

@@ -1,0 +1,1236 @@
+{
+  "format": "hm-sdk-cases/1",
+  "about": "SDK conformance cases, spec.md §14. Every client SDK runs every case through its real public operations against a fresh `mock-hmc --test-control`; tools/sdk-cases is the reference runner. Credentials, tokens and upload contents never appear in a report.",
+  "contract": "1.57",
+  "operations": {
+    "store":          {"does": "a new in-memory credential store (the refresh token's home)", "args": {"from": "optional: a snapshot handle to seed it with, or \"garbage\" for a refresh token HMC never issued"}, "result": "none; bound by as"},
+    "client":         {"does": "a new HMC client at the mock's origin", "args": {"store": "optional: a store handle, shared when two clients name the same one (default a fresh store)", "lock": "optional: a lock name; clients naming the same one serialize their refreshes across one store (another process, in production)"}, "result": "none; bound by as"},
+    "login":          {"does": "sign in with user and passphrase", "args": {"client": "required", "user": "required", "passphrase": "required, or passphrase_of", "passphrase_of": "optional instead: the handle of a reset_passphrase"}, "result": "{user, expires_in}"},
+    "refresh":        {"does": "renew the session through the stored refresh token", "args": {"client": "required"}, "result": "{user, expires_in}"},
+    "logout":         {"does": "sign out: revoke and forget the refresh token", "args": {"client": "required"}, "result": "null"},
+    "me":             {"does": "GET me through the client's session", "args": {"client": "required"}, "result": "{sub}"},
+    "apps":           {"does": "GET apps through the client's session", "args": {"client": "required"}, "result": "{apps: [{app, name, version, base_path, icon, health, badge, default}], contract}; badge (1.51) and default (1.52) false when absent"},
+    "keys":           {"does": "GET keys", "args": {"client": "required"}, "result": "{keys: [{kid, kty, crv, alg}]}"},
+    "healthy":        {"does": "GET /_hmc/healthz", "args": {"client": "required"}, "result": "true when 200, else false; never an error"},
+    "signed_in":      {"does": "whether the client holds a session it can use or renew", "args": {"client": "required"}, "result": "boolean"},
+    "access_grant":   {"does": "the access token a web view is given, renewed first if about to expire", "args": {"client": "required"}, "result": "{expires_in}: whole seconds from now; never the token"},
+    "store_state":    {"does": "whether a store holds a refresh token", "args": {"store": "required"}, "result": "\"present\" or \"absent\"; never the value"},
+    "snapshot":       {"does": "copy a store's refresh token into an opaque handle the runner keeps", "args": {"store": "required"}, "result": "none; bound by as"},
+    "compare":        {"does": "compare two stores or snapshots by their refresh token", "args": {"a": "required: store or snapshot handle", "b": "required: store or snapshot handle"}, "result": "\"same\" or \"differs\"; never the values"},
+    "app":            {"does": "an app client: mounted through HMC (client + app, base from GET apps), or at a path of the mock's origin (base + auth)", "args": {"client": "optional: an HMC client whose session authenticates it", "app": "optional with client: the app id in GET apps", "base": "optional: a path on the mock's origin, e.g. /demo/", "auth": "optional with base: \"none\", \"garbage\" (a token no one issued) or a token handle; a static device token, never renewed"}, "result": "none; bound by as"},
+    "app_contract":   {"does": "fetch and parse the app's .well-known/hm-app.json, base_path checked against where it was fetched", "args": {"app": "required"}, "result": "{app, contract, base_path, managed}; managed is managed_by not null"},
+    "app_get":        {"does": "GET a path relative to the app's base, as JSON", "args": {"app": "required", "path": "required, relative, may carry a query"}, "result": "the JSON body"},
+    "parse_contract": {"does": "parse an hm-app.json document offline, at the SDK's pinned minor", "args": {"document": "a fixture name, or raw", "raw": "a string body instead of a document", "set": "optional: keys to set at the top level; a value \"$pinned\" or \"$next_minor\" is the manifest's minor or the one after", "unset": "optional: top-level keys to remove", "fetched_from": "optional: the base URL the document was fetched from"}, "result": "{app, contract, base_path, managed}"},
+    "parse_version":  {"does": "parse a contract version string", "args": {"text": "required"}, "result": "{major, minor}; anything but MAJOR.MINOR of ASCII digits is a contract error"},
+    "mint":           {"does": "POST /_mock/mint: a device token signed with the published test key", "args": {"sub": "required", "ttl": "optional seconds, default 600"}, "result": "none; the token is bound by as and never reported"},
+    "mock":           {"does": "POST /_mock/control: change what the mock does from now on", "args": {"access_ttl": "optional: expires_in of tokens issued from now", "refuse_issued_access": "optional true: every access token issued so far answers 401", "revoke_refresh": "optional true: every refresh token issued so far is dead", "fail": "optional {method?, path, status, times?}: answer that path with status, times times", "stuck_cursor": "optional true: receipts, ingest/sources, audit/events and the demo's view lists answer the same next forever", "into_only": "optional true: the demo declares ingest.into_only (1.31)", "refuse_push": "optional true: people PATCH and access and a household setting answer 502, the change kept and the fresh read in the body", "attention_actions": "optional true: Attention gains an item per update.action (refresh, hmc, an unknown future one, none)", "attention_kinds": "optional true: Attention gains a Ruleset and an audit item (1.27)", "prune_tombstones": "optional true: the demo's revision log drops every tombstone, so a since before now is 410 (1.29)", "expire_stages": "optional true: every unattached staged file is expired, so reading it is 410 and an attach naming it is 410 (1.33)", "badge": "optional {sub: [id]}: the demo's badge items per person (1.51)", "badge_fail": "optional bool: the demo's badge answers 503 while true", "attention_badge": "optional true: Attention gains incoming:demo/a2, about alice's badge item a2, and a second copy of health:demo", "attention_resolve": "optional [key]: those Attention items clear", "hmc_contract": "optional \"1.<minor>\": the minor GET apps answers, as an older HMC"}, "result": "none"},
+    "mark":           {"does": "DELETE /_mock/requests: start counting requests from zero", "args": {}, "result": "none"},
+    "requests":       {"does": "GET /_mock/requests: what reached the mock since the last mark", "args": {}, "result": "{\"<METHOD> <path>\": n}; a path never requested counts 0"},
+    "ingest":         {"does": "POST ingest: one file, spooled without targets, sent with them", "args": {"client": "required", "file": "required: a files entry", "targets": "optional: [{app, hint?, into?}] or \"auto\"", "source": "optional: the client's name for the file (1.11)", "taken": "optional: the file's date, ISO 8601 with an optional offset (1.55)", "place": "optional: <lat>,<lon> (1.56)", "overwrite": "optional: \"0\" or \"1\" (1.56)", "overwrite_manual": "optional: \"0\" or \"1\" (1.56)"}, "result": "spooled {spool, sha256, preselected, targets: [{app, label, hints, into?}], automatic?: [{app, hint}]}; sent {receipts: [Receipt]}"},
+    "send":           {"does": "POST ingest/<spool>/send", "args": {"client": "required", "spool": "required: the handle of a spooled ingest", "targets": "required: [{app, hint?, into?}] or \"auto\""}, "result": "{receipts: [Receipt]}"},
+    "discard":        {"does": "DELETE ingest/<spool>", "args": {"client": "required", "spool": "required: the handle of a spooled ingest"}, "result": "null"},
+    "undo":           {"does": "POST receipts/<id>/undo", "args": {"client": "required", "receipt": "required: the handle of a result carrying receipts; its first receipt"}, "result": "{result}"},
+    "receipts":       {"does": "GET receipts, one page", "args": {"client": "required", "app": "optional", "via": "optional", "limit": "optional", "before": "optional: the handle of a previous page, whose next is sent"}, "result": "{receipts: [Receipt], next}"},
+    "sources":        {"does": "GET ingest/sources, one page", "args": {"client": "required", "prefix": "optional", "since": "optional ISO 8601 UTC", "limit": "optional", "after": "optional: the handle of a previous page, whose next is sent"}, "result": "{sources: [{sha256, bytes, source, result}], next}"},
+    "sources_all":    {"does": "the whole upload index: GET ingest/sources page after page until next is null", "args": {"client": "required", "prefix": "optional", "since": "optional", "limit": "optional: the page size"}, "result": "{sources: [{sha256, bytes, source, result}]}; a next already seen is a contract error, not a loop"},
+    "claim":          {"does": "POST ingest/claim, in batches of at most 500", "args": {"client": "required", "files": "optional: [{file, source}], each sha256 taken from the files entry", "unknown": "optional n: n more items whose content HMC never saw, sha256 of the ASCII text \"unknown-<i>\", source \"test-unknown:<i>\""}, "result": "{claimed: [sha256], unknown: [sha256]}, merged over the batches in order"},
+    "search":         {"does": "GET search?q=", "args": {"client": "required", "q": "required"}, "result": "{q, apps: [{app, label, status, rows: [{from: {app, uri, label}}], partial}]}"},
+    "resolve":        {"does": "GET resolve?uri=", "args": {"client": "required", "uri": "optional: an hm:// uri", "receipt": "optional instead: the handle of a result carrying receipts; its first receipt's uri"}, "result": "{uri, label, url, kind, app}"},
+    "views":          {"does": "fetch and parse the app's views (§13): the path from its hm-app.json, a field of an unknown type dropped, an unknown layout word one it cannot draw", "args": {"app": "required", "lang": "optional: the household language, default en"}, "result": "{home, help, theme, ask, entities: [{kind, title, icon, layouts, page, search, random, histogram, picture, fields: [{key, type, label}], filters: [{key, by, label, create}], actions: [{id, label, method, scope, form}]}]}; texts picked for lang, falling back to en, a field without a label labelled by its key; by is choice or field; scope is item, entity or many; form the input keys; bound by as"},
+    "parse_views":    {"does": "parse a views document offline, as views does", "args": {"document": "required: a fixture name", "lang": "optional"}, "result": "as views"},
+    "layout":         {"does": "the layout the client draws an entity in: the first it can, a custom one only with its module", "args": {"views": "required", "kind": "required", "modules": "optional: the custom modules the client has, as <app>.<module>"}, "result": "a layout, or \"web\" when none is left (the app's web view)"},
+    "list":           {"does": "GET one page of an entity's list", "args": {"app": "required", "views": "required", "kind": "required", "limit": "optional", "q": "optional", "after": "optional: the handle of a previous page, whose next is sent", "filter": "optional: {key: value}, a declared filter's key; true for a bool", "order": "optional: random", "until": "optional: YYYY-MM", "match": "optional: picture"}, "result": "{items: [Item], next}; an Item keeps the declared fields only"},
+    "list_all":       {"does": "every page of an entity's list, following next until null", "args": {"app": "required", "views": "required", "kind": "required", "limit": "optional: the page size", "q": "optional", "filter": "optional"}, "result": "{items: [Item]}; a next already seen is a contract error, not a loop"},
+    "detail":         {"does": "GET an item's detail", "args": {"app": "required", "views": "required", "kind": "required", "id": "required"}, "result": "Item"},
+    "histogram":      {"does": "GET the list with histogram=month", "args": {"app": "required", "views": "required", "kind": "required", "q": "optional"}, "result": "{buckets: [{key, count}]}"},
+    "choices":        {"does": "GET a choice filter's path", "args": {"app": "required", "views": "required", "kind": "required", "filter": "required: the filter's key"}, "result": "{items: [{id, title}]}"},
+    "create_choice":  {"does": "POST a choice filter's path with its create form", "args": {"app": "required", "views": "required", "kind": "required", "filter": "required", "form": "required: {key: value}"}, "result": "{id, title}"},
+    "offered":        {"does": "the item actions a client offers on one item: item actions whose `when` (1.28) every listed field of the item matches", "args": {"app": "required", "views": "required", "kind": "required", "id": "required"}, "result": "[action id], in declared order"},
+    "sync":           {"does": "GET the app's sync (§16, 1.29), one page; a change of a kind sync does not carry, or after as_of, is a decoding error", "args": {"app": "required", "since": "optional: a revision, or the handle of a previous sync_all whose as_of is sent; any other text is sent as is", "after": "optional: the handle of a previous page, whose next is sent", "limit": "optional"}, "result": "{as_of, scope, next, changes: [Change]}"},
+    "sync_all":       {"does": "a whole sync walk: pages until next is null", "args": {"app": "required", "since": "optional, as sync", "limit": "optional: the page size"}, "result": "{as_of, scope, changes}; as_of moving within the walk, or a next already seen, is a contract error"},
+    "write":          {"does": "run an action as an outbox operation (§16): Idempotency-Key op_id, If-Match when base_rev is given", "args": {"app": "required", "views": "required", "kind": "required", "action": "required", "op_id": "required: the client's id of the operation", "id": "with an item action", "form": "optional", "base_rev": "optional: a revision, or {walk, uri}: the rev a sync_all carried for uri, or a write's answered rev"}, "result": "{status, rev, uri, item} for 2xx: rev from ETag, uri from Location on a create, else the item's; {status, rev, current} for 412; {status, tombstone} for 410; {status} for 409 and, with a `stage` named in the body (1.33), {status, stage} for 409 and 410; any other status is an error"},
+    "stage":          {"does": "PUT <sync.stage>/<id> (§16 Staged files, 1.33) with a files entry as the file and its sha256", "args": {"app": "required", "id": "required: a UUID", "file": "required: a files entry"}, "result": "{status, stage: Stage} for 201 (stored), 200 (the same bytes again) and 409 (other bytes under the UUID: the Stage held); any other status is an error"},
+    "stage_get":      {"does": "GET <sync.stage>/<id>", "args": {"app": "required", "id": "required"}, "result": "Stage; 404 and 410 are errors"},
+    "stage_delete":   {"does": "DELETE <sync.stage>/<id>", "args": {"app": "required", "id": "required"}, "result": "null (204); 409 (attached) is an error"},
+    "act":            {"does": "run an action as the client does: {id} filled, a DELETE without a body, no form sends {}, a many action adds ids", "args": {"app": "required", "views": "required", "kind": "required", "action": "required: its id", "id": "with an item action", "ids": "with a many action", "form": "optional: {key: value}"}, "result": "the Item; {items: [Item]} for a many action; null for 204"},
+    "prefill":        {"does": "an action form's starting values, taken from the item's fields of the same keys", "args": {"views": "required", "kind": "required", "action": "required", "item": "required: the handle of a detail or list item"}, "result": "{key: value}"},
+    "ask":            {"does": "POST the views' ask path", "args": {"app": "required", "views": "required", "q": "required", "lang": "optional, default the views' lang"}, "result": "{answer, refs}"},
+    "open_ref":       {"does": "open a ref: a kind these views declare opens its detail, anything else goes through HMC's resolve", "args": {"app": "required: mounted through HMC for resolve", "views": "required", "uri": "required"}, "result": "{via: detail, kind, item} or {via: resolve, uri, label, url, kind, app}"},
+    "account":        {"does": "GET account", "args": {"client": "required"}, "result": "{handle, display, email, is_admin, language}"},
+    "set_email":      {"does": "PATCH account", "args": {"client": "required", "email": "required, \"\" clears it"}, "result": "Account"},
+    "change_passphrase": {"does": "POST account/passphrase; the answer is a login body and the client goes on with the new pair", "args": {"client": "required", "current": "required", "new": "required"}, "result": "{user, expires_in}"},
+    "attention":      {"does": "GET attention (admin)", "args": {"client": "required"}, "result": "{summary: {level, red, yellow, acked}, items: [{key, severity, ack: null or {by, reason}, update, subject, status, reason, facts}]}"},
+    "acknowledge":    {"does": "POST attention/ack (admin); dismiss (1.53) sent only when true", "args": {"client": "required", "key": "required", "reason": "optional", "dismiss": "optional bool"}, "result": "as attention"},
+    "people":         {"does": "GET people (admin)", "args": {"client": "required"}, "result": "{people: [Person], apps: [{app, name, levels}], links: [{id, label}]}; Person is {handle, display, email, is_admin, disabled, access, failed, links}"},
+    "person":         {"does": "GET people/<handle> (admin)", "args": {"client": "required", "handle": "required"}, "result": "Person"},
+    "create_person":  {"does": "POST people (admin)", "args": {"client": "required", "handle": "required", "display": "optional", "passphrase": "required", "is_admin": "optional"}, "result": "Person"},
+    "update_person":  {"does": "PATCH people/<handle> (admin); a 502 is an answer", "args": {"client": "required", "handle": "required", "display": "optional", "email": "optional", "is_admin": "optional", "disabled": "optional"}, "result": "{value: Person, refused}: refused the 502's error, else null"},
+    "set_access":     {"does": "PUT people/<handle>/access (admin); a 502 is an answer", "args": {"client": "required", "handle": "required", "levels": "optional {app: level}", "links": "optional {id: bool}"}, "result": "{value: Person, refused}"},
+    "set_passphrase": {"does": "POST people/<handle>/passphrase {passphrase} (admin)", "args": {"client": "required", "handle": "required", "passphrase": "required"}, "result": "{value: Person, refused}"},
+    "reset_passphrase": {"does": "POST people/<handle>/passphrase {reset: true} (admin)", "args": {"client": "required", "handle": "required"}, "result": "\"shown\"; the passphrase is bound by as for passphrase_of and never reported"},
+    "settings_schema": {"does": "GET settings/schema (admin)", "args": {"client": "required"}, "result": "{keys: [key]}"},
+    "settings_config": {"does": "GET settings/config (admin)", "args": {"client": "required"}, "result": "{values: {key: {value, source} or, for a secret, {set, source}}}; never a secret's value or fingerprint"},
+    "put_settings":   {"does": "PUT settings/config (admin), all or nothing; a 502 is an answer", "args": {"client": "required", "values": "required {key: value}"}, "result": "{value: as settings_config, refused}"},
+    "system":         {"does": "GET system (admin)", "args": {"client": "required"}, "result": "{version: {running, newer}, scopes, recovery: {set}, api_tokens: [Token], attention, pages: [name]}; Token is {id, name, scopes, revoked: bool}"},
+    "home":           {"does": "the person's Home (1.52) from GET apps, offered only when it answers contract 1.52 or later, and checked against the rows' order and default", "args": {"client": "required"}, "result": "{available: false} on an older HMC; else {available: true, order, default, apps: [app] in the order GET apps lists them}"},
+    "put_home":       {"does": "PUT home (1.52) with only the keys given", "args": {"client": "required", "order": "optional: [key]", "default": "optional: an app, or null to clear"}, "result": "Home: {order, default}"},
+    "badges":         {"does": "GET badges (1.51), offered only when GET apps answers contract 1.51 or later; the body checked for its own arithmetic, never added up by the client", "args": {"client": "required"}, "result": "{available: false} on an older HMC, without calling badges; else {available: true, as_of, complete, total, hmc: {attention}, apps: [{app, state, count, attention, incoming, as_of}]}"},
+    "attention_update": {"does": "start what an Attention item's update.action declares: update or refresh POST ops/apps/<app>/<action> {tag}, hmc POST system/update {tag}, no action the pre-action update, any other action starts nothing", "args": {"client": "required", "key": "required: the item"}, "result": "{action: verbatim or null, started: the operation's answer, or null when nothing was started}"},
+    "update_hmc":     {"does": "POST system/update (admin)", "args": {"client": "required", "tag": "required"}, "result": "{tag, from}"},
+    "create_token":   {"does": "POST api-tokens (admin)", "args": {"client": "required", "name": "required", "scopes": "required"}, "result": "{token: Token, text: \"shown\"}; the text is never reported"},
+    "set_token_scopes": {"does": "PUT api-tokens/<id>/scopes (admin)", "args": {"client": "required", "token": "required: the handle of a create_token", "scopes": "required"}, "result": "Token"},
+    "revoke_token":   {"does": "DELETE api-tokens/<id> (admin)", "args": {"client": "required", "token": "required: the handle of a create_token"}, "result": "Token"},
+    "ops_apps":       {"does": "GET ops/apps (admin, Bearer only)", "args": {"client": "required"}, "result": "{apps: [{app, owner, tag, state, busy, tags_available}]}"},
+    "ops_run":        {"does": "POST ops/apps/<app>/<action> (admin, Bearer only)", "args": {"client": "required", "app_id": "required: the app", "action": "required: update, refresh, rollback or restart", "tag": "with update and refresh", "confirm": "the word, with stop and restart from a person (1.45)"}, "result": "{op}"},
+    "ops_wait":       {"does": "poll GET ops/apps/<app>/operations/<op> until finished is set", "args": {"client": "required", "app_id": "required", "op": "required: the handle of an ops_run"}, "result": "{op, app, kind, state, from_image, to_image}"},
+    "audit_events":   {"does": "GET audit/events, one page (admin)", "args": {"client": "required", "actor": "optional", "action": "optional", "limit": "optional", "before": "optional: the handle of a previous page, whose next is sent"}, "result": "{events: [{id, actor, action, target, result}], next}"},
+    "audit_all":      {"does": "every page of audit/events until next is null (admin)", "args": {"client": "required", "actor": "optional", "action": "optional", "limit": "optional: the page size"}, "result": "{events}; a next already seen is a contract error, not a loop"},
+    "concurrent":     {"does": "start every sub-step at once, then wait for all; each sub-step's expect applies to it", "args": {}, "result": "none"}
+  },
+  "receipt": "Receipt is {id, parent, sha256, filename, app, hint, uri, label, via, result, detail, source, bytes} (spec.md §4); id is reported so undo can name it, at is left out (a clock).",
+  "substitutes": "In args and expectations a string \"$pinned\" is the manifest's contract, \"$next_minor\" the minor after it, \"$sha256:<file>\" the lowercase hex sha256 of that files entry's bytes.",
+  "matchers": "A plain value equals; an object matches when each listed key matches (other keys ignored); an array matches an array of the same length element by element. {\"$len\": n} a string or array of that length; {\"$type\": \"string\"|\"integer\"|\"boolean\"|\"object\"|\"array\"|\"null\"}; {\"$min\": n} and {\"$max\": n} a number in bounds, both allowed together; {\"$has\": m} an array with an element matching m.",
+  "files": {
+    "plums": {"name": "plums.txt", "type": "text/plain", "text": "buy plums\n"},
+    "figs":  {"name": "figs.txt", "type": "text/plain", "text": "buy figs\n"},
+    "dates": {"name": "dates.txt", "type": "text/plain", "text": "buy dates\n"},
+    "scan":  {"name": "scan.pdf", "type": "application/pdf", "text": "%PDF-1.4 not really\n"}
+  },
+  "fixtures": {
+    "demo": {
+      "contract": "1.0", "app": "demo", "name": "HMdemo", "version": "0.0.1",
+      "base_path": "/demo", "icon": "icon.svg", "health": "healthz",
+      "managed_by": "mock-hmc", "anonymous": false, "sso": {"accepts": "hm-access/1"},
+      "admin": {"schema": "api/v1/admin/schema", "config": "api/v1/admin/config",
+                "access": {"url": "api/v1/admin/access", "roles": ["admin", "member"], "scopes": []}},
+      "search": "api/v1/search", "entities": ["note"]
+    },
+    "views-ahead": {"schema": "hm-views/1", "entities": [
+      {"kind": "note", "title": {"en": "Notes"}, "list": {"path": "api/v1/notes"}, "detail": {"path": "api/v1/notes/{id}"},
+       "fields": [{"key": "label", "type": "text", "role": "title"}, {"key": "memo", "type": "sound", "label": {"en": "Memo"}}],
+       "layouts": ["carousel", "custom:demo.board", "list"]}]},
+    "views-custom-only": {"schema": "hm-views/1", "entities": [
+      {"kind": "note", "title": {"en": "Notes"}, "list": {"path": "api/v1/notes"}, "detail": {"path": "api/v1/notes/{id}"},
+       "fields": [{"key": "label", "type": "text", "role": "title"}], "layouts": ["custom:demo.board"]}]},
+    "views-next-format": {"schema": "hm-views/2", "entities": []},
+    "views-no-title": {"schema": "hm-views/1", "entities": [
+      {"kind": "note", "title": {"en": "Notes"}, "list": {"path": "api/v1/notes"}, "detail": {"path": "api/v1/notes/{id}"},
+       "fields": [{"key": "label", "type": "text"}], "layouts": ["list"]}]}
+  },
+  "cases": [
+    {"id": "contract.demo-valid", "spec": "§1", "since": "1.0", "title": "the demo document parses", "steps": [
+      {"op": "parse_contract", "args": {"document": "demo", "fetched_from": "http://127.0.0.1:8790/demo/"}, "expect": {"result": {"app": "demo", "contract": "1.0", "base_path": "/demo", "managed": true}}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"managed_by": null}}, "expect": {"result": {"managed": false}}}
+    ]},
+    {"id": "contract.version-parsing", "spec": "§0", "since": "1.0", "title": "MAJOR.MINOR of ASCII digits, nothing else", "steps": [
+      {"op": "parse_version", "args": {"text": "1.12"}, "expect": {"result": {"major": 1, "minor": 12}}},
+      {"op": "parse_version", "args": {"text": "1"}, "expect": {"error": "contract"}},
+      {"op": "parse_version", "args": {"text": "1."}, "expect": {"error": "contract"}},
+      {"op": "parse_version", "args": {"text": ".1"}, "expect": {"error": "contract"}},
+      {"op": "parse_version", "args": {"text": "1.0.0"}, "expect": {"error": "contract"}},
+      {"op": "parse_version", "args": {"text": "1.x"}, "expect": {"error": "contract"}},
+      {"op": "parse_version", "args": {"text": ""}, "expect": {"error": "contract"}},
+      {"op": "parse_version", "args": {"text": "１.0"}, "expect": {"error": "contract"}}
+    ]},
+    {"id": "contract.required-keys", "spec": "§1", "since": "1.0", "title": "contract, app, version and health are required", "steps": [
+      {"op": "parse_contract", "args": {"document": "demo", "unset": ["contract"]}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "unset": ["app"]}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "unset": ["version"]}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "unset": ["health"]}, "expect": {"error": "contract"}}
+    ]},
+    {"id": "contract.unknown-key-at-pinned", "spec": "§1", "since": "1.0", "title": "an unknown key in a document of the pinned minor or lower is refused", "steps": [
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"colour": "red"}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"contract": "$pinned", "colour": "red"}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"sso": {"accepts": "hm-access/1", "extra": 1}}}, "expect": {"error": "contract"}}
+    ]},
+    {"id": "contract.unknown-key-at-higher-minor", "spec": "§1", "since": "1.0", "title": "a higher minor's unknown keys are ignored, known keys still checked", "steps": [
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"contract": "$next_minor", "colour": "red"}}, "expect": {"result": {"contract": "$next_minor"}}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"contract": "$next_minor", "health": "/healthz"}}, "expect": {"error": "contract"}}
+    ]},
+    {"id": "contract.other-major", "spec": "§0", "since": "1.0", "title": "another major is refused", "steps": [
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"contract": "2.0"}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"contract": "1"}}, "expect": {"error": "contract"}}
+    ]},
+    {"id": "contract.urls-are-relative", "spec": "§1", "since": "1.0", "title": "no scheme, no leading slash, no ../", "steps": [
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"health": "/healthz"}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"health": "https://x.example/h"}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"health": "../up"}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"health": "http:healthz"}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"health": "a b"}}, "expect": {"error": "contract"}}
+    ]},
+    {"id": "contract.patterns-and-types", "spec": "§1", "since": "1.0", "title": "the schema's patterns and types hold", "steps": [
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"app": "Demo"}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"name": "demo"}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"version": "1.0"}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"anonymous": 0}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"entities": ["Note"]}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"sso": {"accepts": "hm-access/2"}}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"ingest": {"url": "in", "accepts": ["image/*"], "max_bytes": 0}}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"ingest": {"url": "in", "accepts": ["image/*"], "max_bytes": true}}}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"ingest": {"url": "in", "accepts": ["image/*"], "max_bytes": 1}}}, "expect": {"result": {"app": "demo"}}}
+    ]},
+    {"id": "contract.base-path-matches-fetch", "spec": "§1", "since": "1.0", "title": "base_path equals the path the document was fetched under", "steps": [
+      {"op": "parse_contract", "args": {"document": "demo", "fetched_from": "http://h/other/"}, "expect": {"error": "contract"}},
+      {"op": "parse_contract", "args": {"document": "demo", "fetched_from": "http://h/demo"}, "expect": {"result": {"base_path": "/demo"}}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"base_path": "/"}, "fetched_from": "http://h/"}, "expect": {"result": {"base_path": "/"}}},
+      {"op": "parse_contract", "args": {"document": "demo", "set": {"base_path": "/"}, "fetched_from": "http://h"}, "expect": {"result": {"base_path": "/"}}}
+    ]},
+    {"id": "contract.not-json", "spec": "§1", "since": "1.0", "title": "a body that is not JSON is a contract error", "steps": [
+      {"op": "parse_contract", "args": {"raw": "<html>"}, "expect": {"error": "contract"}}
+    ]},
+
+    {"id": "auth.health-and-keys", "spec": "§4", "since": "1.0", "title": "healthz and the JWKS answer unauthenticated", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "healthy", "args": {"client": "c"}, "expect": {"result": true}},
+      {"op": "keys", "args": {"client": "c"}, "expect": {"result": {"keys": [{"kid": "mock-1", "kty": "OKP", "crv": "Ed25519", "alg": "EdDSA"}]}}}
+    ]},
+    {"id": "auth.wrong-passphrase", "spec": "§4", "since": "1.0", "title": "a failed login is unauthenticated and leaves nothing stored", "steps": [
+      {"op": "store", "as": "s"},
+      {"op": "client", "as": "c", "args": {"store": "s"}},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "wrong"}, "expect": {"error": "unauthenticated"}},
+      {"op": "store_state", "args": {"store": "s"}, "expect": {"result": "absent"}},
+      {"op": "signed_in", "args": {"client": "c"}, "expect": {"result": false}}
+    ]},
+    {"id": "auth.not-signed-in", "spec": "§5", "since": "1.0", "title": "a call without a session is unauthenticated and sends no refresh", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "mark"},
+      {"op": "me", "args": {"client": "c"}, "expect": {"error": "unauthenticated"}},
+      {"op": "apps", "args": {"client": "c"}, "expect": {"error": "unauthenticated"}},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/refresh": 0}}}
+    ]},
+    {"id": "auth.login-me-apps", "spec": "§4", "since": "1.11", "title": "sign in, then me and apps as that person", "steps": [
+      {"op": "store", "as": "s"},
+      {"op": "client", "as": "c", "args": {"store": "s"}},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}, "expect": {"result": {"user": "alice", "expires_in": 900}}},
+      {"op": "store_state", "args": {"store": "s"}, "expect": {"result": "present"}},
+      {"op": "signed_in", "args": {"client": "c"}, "expect": {"result": true}},
+      {"op": "me", "args": {"client": "c"}, "expect": {"result": {"sub": "alice"}}},
+      {"op": "apps", "args": {"client": "c"}, "expect": {"result": {"apps": [{"app": "demo", "name": "HMdemo", "base_path": "/demo", "icon": "icon.svg", "health": "healthz"}], "contract": {"$type": "string"}}}}
+    ]},
+    {"id": "auth.refresh-rotates", "spec": "§4", "since": "1.0", "title": "refresh rotates the token; replaying the old one is refused", "steps": [
+      {"op": "store", "as": "s"},
+      {"op": "client", "as": "c", "args": {"store": "s"}},
+      {"op": "login", "args": {"client": "c", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "snapshot", "as": "first", "args": {"store": "s"}},
+      {"op": "refresh", "args": {"client": "c"}, "expect": {"result": {"user": "bob"}}},
+      {"op": "compare", "args": {"a": "s", "b": "first"}, "expect": {"result": "differs"}},
+      {"op": "me", "args": {"client": "c"}, "expect": {"result": {"sub": "bob"}}},
+      {"op": "store", "as": "old", "args": {"from": "first"}},
+      {"op": "client", "as": "replay", "args": {"store": "old"}},
+      {"op": "refresh", "args": {"client": "replay"}, "expect": {"error": "unauthenticated"}},
+      {"op": "signed_in", "args": {"client": "replay"}, "expect": {"result": false}},
+      {"op": "store_state", "args": {"store": "old"}, "expect": {"result": "absent"}}
+    ]},
+    {"id": "auth.401-renews-once", "spec": "§5", "since": "1.0", "title": "a 401 renews through refresh once and retries the call once", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"refuse_issued_access": true}},
+      {"op": "mark"},
+      {"op": "me", "args": {"client": "c"}, "expect": {"result": {"sub": "alice"}}},
+      {"op": "requests", "expect": {"result": {"GET /_hmc/api/me": 2, "POST /_hmc/api/refresh": 1}}}
+    ]},
+    {"id": "auth.401-dead-refresh-signs-out", "spec": "§5", "since": "1.0", "title": "a 401 whose refresh is refused too ends the session: one refresh, no loop", "steps": [
+      {"op": "store", "as": "s"},
+      {"op": "client", "as": "c", "args": {"store": "s"}},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"refuse_issued_access": true, "revoke_refresh": true}},
+      {"op": "mark"},
+      {"op": "me", "args": {"client": "c"}, "expect": {"error": "unauthenticated"}},
+      {"op": "requests", "expect": {"result": {"GET /_hmc/api/me": 1, "POST /_hmc/api/refresh": 1}}},
+      {"op": "store_state", "args": {"store": "s"}, "expect": {"result": "absent"}},
+      {"op": "signed_in", "args": {"client": "c"}, "expect": {"result": false}}
+    ]},
+    {"id": "auth.refresh-server-error-keeps-session", "spec": "§5", "since": "1.0", "title": "a refresh that fails with a server error is not a sign-out", "steps": [
+      {"op": "store", "as": "s"},
+      {"op": "client", "as": "c", "args": {"store": "s"}},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"fail": {"method": "POST", "path": "/_hmc/api/refresh", "status": 503, "times": 1}}},
+      {"op": "refresh", "args": {"client": "c"}, "expect": {"error": "http", "status": 503}},
+      {"op": "store_state", "args": {"store": "s"}, "expect": {"result": "present"}},
+      {"op": "refresh", "args": {"client": "c"}, "expect": {"result": {"user": "alice"}}}
+    ]},
+    {"id": "auth.concurrent-401s-share-one-refresh", "spec": "§5", "since": "1.0", "title": "callers that meet a 401 together share one refresh", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"refuse_issued_access": true}},
+      {"op": "mark"},
+      {"op": "concurrent", "steps": [
+        {"op": "me", "args": {"client": "c"}, "expect": {"result": {"sub": "alice"}}},
+        {"op": "apps", "args": {"client": "c"}, "expect": {"result": {"apps": {"$len": 1}}}},
+        {"op": "me", "args": {"client": "c"}, "expect": {"result": {"sub": "alice"}}}
+      ]},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/refresh": 1}}}
+    ]},
+    {"id": "auth.shared-store-serialized", "spec": "§5", "since": "1.0", "title": "two clients on one store and one lock both renew without killing each other", "steps": [
+      {"op": "store", "as": "s"},
+      {"op": "client", "as": "a", "args": {"store": "s", "lock": "l"}},
+      {"op": "client", "as": "b", "args": {"store": "s", "lock": "l"}},
+      {"op": "login", "args": {"client": "a", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "refresh", "args": {"client": "b"}, "expect": {"result": {"user": "alice"}}},
+      {"op": "mock", "args": {"refuse_issued_access": true}},
+      {"op": "mark"},
+      {"op": "concurrent", "steps": [
+        {"op": "me", "args": {"client": "a"}, "expect": {"result": {"sub": "alice"}}},
+        {"op": "me", "args": {"client": "b"}, "expect": {"result": {"sub": "alice"}}}
+      ]},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/refresh": {"$min": 1, "$max": 2}}}},
+      {"op": "store_state", "args": {"store": "s"}, "expect": {"result": "present"}},
+      {"op": "refresh", "args": {"client": "a"}, "expect": {"result": {"user": "alice"}}}
+    ]},
+    {"id": "auth.expiring-token-renewed-before-use", "spec": "§5", "since": "1.0", "title": "an access token with under 30 s left is renewed before it is sent", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "mock", "args": {"access_ttl": 20}},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}, "expect": {"result": {"expires_in": 20}}},
+      {"op": "mock", "args": {"access_ttl": 900}},
+      {"op": "mark"},
+      {"op": "me", "args": {"client": "c"}, "expect": {"result": {"sub": "alice"}}},
+      {"op": "requests", "expect": {"result": {"GET /_hmc/api/me": 1, "POST /_hmc/api/refresh": 1}}}
+    ]},
+    {"id": "auth.access-grant", "spec": "§4", "since": "1.9", "title": "the web view's grant expires when HMC says and is renewed when stale", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "access_grant", "args": {"client": "c"}, "expect": {"result": {"expires_in": {"$min": 895, "$max": 900}}}},
+      {"op": "mock", "args": {"access_ttl": 20}},
+      {"op": "refresh", "args": {"client": "c"}},
+      {"op": "mock", "args": {"access_ttl": 900}},
+      {"op": "access_grant", "args": {"client": "c"}, "expect": {"result": {"expires_in": {"$min": 60}}}}
+    ]},
+    {"id": "auth.logout-revokes", "spec": "§4", "since": "1.0", "title": "logout forgets and revokes the refresh token", "steps": [
+      {"op": "store", "as": "s"},
+      {"op": "client", "as": "c", "args": {"store": "s"}},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "snapshot", "as": "ref", "args": {"store": "s"}},
+      {"op": "logout", "args": {"client": "c"}},
+      {"op": "store_state", "args": {"store": "s"}, "expect": {"result": "absent"}},
+      {"op": "me", "args": {"client": "c"}, "expect": {"error": "unauthenticated"}},
+      {"op": "store", "as": "old", "args": {"from": "ref"}},
+      {"op": "client", "as": "replay", "args": {"store": "old"}},
+      {"op": "refresh", "args": {"client": "replay"}, "expect": {"error": "unauthenticated"}}
+    ]},
+    {"id": "auth.garbage-refresh-token", "spec": "§4", "since": "1.0", "title": "a refresh token HMC never issued is refused and dropped", "steps": [
+      {"op": "store", "as": "s", "args": {"from": "garbage"}},
+      {"op": "client", "as": "c", "args": {"store": "s"}},
+      {"op": "signed_in", "args": {"client": "c"}, "expect": {"result": true}},
+      {"op": "me", "args": {"client": "c"}, "expect": {"error": "unauthenticated"}},
+      {"op": "store_state", "args": {"store": "s"}, "expect": {"result": "absent"}}
+    ]},
+
+    {"id": "app.mounted-through-hmc", "spec": "§2", "since": "1.0", "title": "a mounted app: its document matches the mount and its routes take HMC's token", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "as": "a", "args": {"client": "c", "app": "demo"}},
+      {"op": "app_contract", "args": {"app": "a"}, "expect": {"result": {"app": "demo", "base_path": "/demo", "managed": true}}},
+      {"op": "app_get", "args": {"app": "a", "path": "api/v1/whoami"}, "expect": {"result": {"sub": "alice"}}},
+      {"op": "app_get", "args": {"app": "a", "path": "api/v1/search?q=apples"}, "expect": {"result": {"rows": {"$has": {"from": {"uri": "hm://demo/note/1"}}}}}}
+    ]},
+    {"id": "app.refuses-without-token", "spec": "§2", "since": "1.0", "title": "without a valid token an app refuses; its document stays public", "steps": [
+      {"op": "app", "as": "anon", "args": {"base": "/demo/", "auth": "none"}},
+      {"op": "app_get", "args": {"app": "anon", "path": "api/v1/whoami"}, "expect": {"error": "unauthenticated"}},
+      {"op": "app_contract", "args": {"app": "anon"}, "expect": {"result": {"app": "demo"}}},
+      {"op": "app", "as": "dev", "args": {"base": "/demo/", "auth": "garbage"}},
+      {"op": "mark"},
+      {"op": "app_get", "args": {"app": "dev", "path": "api/v1/whoami"}, "expect": {"error": "unauthenticated"}},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/refresh": 0}}}
+    ]},
+    {"id": "app.direct-mode-device-token", "spec": "§3", "since": "1.0", "title": "a standalone app with a device token: same SDK, only base and token differ", "steps": [
+      {"op": "mint", "as": "t", "args": {"sub": "bob"}},
+      {"op": "app", "as": "a", "args": {"base": "/demo/", "auth": "t"}},
+      {"op": "app_get", "args": {"app": "a", "path": "api/v1/whoami"}, "expect": {"result": {"sub": "bob"}}}
+    ]},
+    {"id": "routing.automatic-metadata", "spec": "§4", "since": "1.19", "title": "automatic choices survive SDK decoding when workflow preselection is empty", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "as": "u", "args": {"client": "c", "file": "plums"}, "expect": {"result": {"preselected": [], "automatic": [{"app": "demo", "hint": null}], "targets": [{"app": "demo", "hints": ["note"]}]}}},
+      {"op": "discard", "args": {"client": "c", "spool": "u"}}
+    ]},
+    {"id": "routing.spool-then-send", "spec": "§4", "since": "1.9", "title": "a file without targets is spooled with the apps that take it, sent once", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "as": "u", "args": {"client": "c", "file": "plums"}, "expect": {"result": {"spool": {"$type": "string"}, "sha256": "$sha256:plums", "preselected": [], "targets": [{"app": "demo", "hints": ["note"]}]}}},
+      {"op": "send", "args": {"client": "c", "spool": "u", "targets": [{"app": "demo", "hint": "note"}]}, "expect": {"result": {"receipts": [{"app": "demo", "hint": "note", "result": "delivered", "via": "upload", "sha256": "$sha256:plums", "filename": "plums.txt", "uri": {"$type": "string"}, "parent": null}]}}},
+      {"op": "send", "args": {"client": "c", "spool": "u", "targets": "auto"}, "expect": {"error": "http", "status": 404}}
+    ]},
+    {"id": "routing.into", "spec": "§4", "since": "1.26", "title": "a file sent into an item the app declares; another app's or kind's uri is refused, an unknown item is a refused receipt", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "as": "u", "args": {"client": "c", "file": "plums"}, "expect": {"result": {"targets": [{"app": "demo", "into": ["trip"]}]}}},
+      {"op": "send", "args": {"client": "c", "spool": "u", "targets": [{"app": "demo", "into": "hm://other/trip/t1"}]}, "expect": {"error": "http", "status": 400}},
+      {"op": "send", "args": {"client": "c", "spool": "u", "targets": [{"app": "demo", "into": "hm://demo/place/c1"}]}, "expect": {"error": "http", "status": 400}},
+      {"op": "send", "args": {"client": "c", "spool": "u", "targets": [{"app": "demo", "into": "hm://demo/trip/t9"}]}, "expect": {"result": {"receipts": [{"app": "demo", "result": "refused"}]}}}
+    ]},
+    {"id": "routing.into-delivered", "spec": "§4", "since": "1.26", "title": "a file sent into a trip the person can see is delivered", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "as": "u", "args": {"client": "c", "file": "plums"}},
+      {"op": "send", "args": {"client": "c", "spool": "u", "targets": [{"app": "demo", "into": "hm://demo/trip/t1"}]}, "expect": {"result": {"receipts": [{"app": "demo", "result": "delivered"}]}}}
+    ]},
+    {"id": "routing.ingest-taken", "spec": "§11", "since": "1.55", "title": "a file's date travels with it; a malformed one is refused before anything is spooled (hmobile#193)", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "taken": "23/03/2020", "targets": [{"app": "demo"}]}, "expect": {"error": "http", "status": 400}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "taken": "2020-03-23T15:40:36+01:00", "targets": [{"app": "demo"}]}, "expect": {"result": {"receipts": [{"app": "demo", "result": "delivered"}]}}}
+    ]},
+    {"id": "routing.ingest-overwrite", "spec": "§11", "since": "1.56", "title": "a sent date and place replace a duplicate's with overwrite, and the undo restores them and keeps the item; a malformed place or overwrite_manual alone is refused (hmkit#484)", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "place": "91,10", "targets": [{"app": "demo"}]}, "expect": {"error": "http", "status": 400}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "overwrite_manual": "1", "targets": [{"app": "demo"}]}, "expect": {"error": "http", "status": 400}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "taken": "2020-03-23T15:40:36", "place": "48.8566,2.3522", "targets": [{"app": "demo"}]}, "expect": {"result": {"receipts": [{"app": "demo", "result": "delivered"}]}}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "taken": "2019-01-02T03:04:05", "targets": [{"app": "demo"}]}, "expect": {"result": {"receipts": [{"app": "demo", "result": "duplicate"}]}}},
+      {"op": "ingest", "as": "o", "args": {"client": "c", "file": "plums", "taken": "2019-01-02T03:04:05", "overwrite": "1", "targets": [{"app": "demo"}]}, "expect": {"result": {"receipts": [{"app": "demo", "result": "delivered"}]}}},
+      {"op": "undo", "args": {"client": "c", "receipt": "o"}, "expect": {"result": {"result": "undone"}}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": [{"app": "demo"}]}, "expect": {"result": {"receipts": [{"app": "demo", "result": "duplicate"}]}}}
+    ]},
+    {"id": "routing.into-only", "spec": "§4", "since": "1.31", "title": "an into_only app is listed as a target but never chosen by auto; a send without into is refused, one into its item is delivered (hmkit#344)", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"into_only": true}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto"}, "expect": {"error": "http", "status": 400}},
+      {"op": "ingest", "as": "u", "args": {"client": "c", "file": "plums"}, "expect": {"result": {"automatic": [], "targets": [{"app": "demo", "into": ["trip"], "into_only": true}]}}},
+      {"op": "send", "args": {"client": "c", "spool": "u", "targets": "auto"}, "expect": {"error": "http", "status": 400}},
+      {"op": "send", "args": {"client": "c", "spool": "u", "targets": [{"app": "demo"}]}, "expect": {"error": "http", "status": 400}},
+      {"op": "send", "args": {"client": "c", "spool": "u", "targets": [{"app": "demo", "into": "hm://demo/trip/t1"}]}, "expect": {"result": {"receipts": [{"app": "demo", "result": "delivered"}]}}}
+    ]},
+    {"id": "routing.spool-discard", "spec": "§4", "since": "1.9", "title": "a discarded spool cannot be sent", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "as": "u", "args": {"client": "c", "file": "plums"}},
+      {"op": "discard", "args": {"client": "c", "spool": "u"}},
+      {"op": "send", "args": {"client": "c", "spool": "u", "targets": "auto"}, "expect": {"error": "http", "status": 404}},
+      {"op": "discard", "args": {"client": "c", "spool": "u"}, "expect": {"error": "http", "status": 404}}
+    ]},
+    {"id": "routing.auto", "spec": "§4", "since": "1.9", "title": "targets auto routes in one request; a type no app takes is 400", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mark"},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto"}, "expect": {"result": {"receipts": [{"app": "demo", "result": "delivered", "via": "upload"}]}}},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/ingest": 1}}},
+      {"op": "ingest", "args": {"client": "c", "file": "scan", "targets": "auto"}, "expect": {"error": "http", "status": 400}}
+    ]},
+    {"id": "routing.duplicate", "spec": "§4", "since": "1.9", "title": "the same content twice is a duplicate carrying the existing item", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto"}, "expect": {"result": {"receipts": [{"result": "delivered"}]}}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto"}, "expect": {"result": {"receipts": [{"result": "duplicate", "uri": {"$type": "string"}, "label": "buy plums"}]}}}
+    ]},
+    {"id": "routing.ownership", "spec": "§4", "since": "1.9", "title": "another person's spool, receipt, item and index are not there", "steps": [
+      {"op": "client", "as": "a"},
+      {"op": "login", "args": {"client": "a", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "client", "as": "b"},
+      {"op": "login", "args": {"client": "b", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "ingest", "as": "u", "args": {"client": "a", "file": "figs"}},
+      {"op": "send", "args": {"client": "b", "spool": "u", "targets": "auto"}, "expect": {"error": "http", "status": 404}},
+      {"op": "discard", "args": {"client": "b", "spool": "u"}, "expect": {"error": "http", "status": 404}},
+      {"op": "ingest", "as": "r", "args": {"client": "a", "file": "plums", "targets": "auto", "source": "android-media:1"}},
+      {"op": "undo", "args": {"client": "b", "receipt": "r"}, "expect": {"error": "http", "status": 404}},
+      {"op": "resolve", "args": {"client": "b", "receipt": "r"}, "expect": {"error": "http", "status": 404}},
+      {"op": "resolve", "args": {"client": "a", "receipt": "r"}, "expect": {"result": {"app": "demo", "kind": "note", "label": "buy plums"}}},
+      {"op": "search", "args": {"client": "b", "q": "plums"}, "expect": {"result": {"apps": [{"app": "demo", "rows": []}]}}},
+      {"op": "receipts", "args": {"client": "b"}, "expect": {"result": {"receipts": [], "next": null}}},
+      {"op": "sources", "args": {"client": "b"}, "expect": {"result": {"sources": [], "next": null}}},
+      {"op": "claim", "args": {"client": "b", "files": [{"file": "plums", "source": "android-media:2"}]}, "expect": {"result": {"claimed": [], "unknown": ["$sha256:plums"]}}}
+    ]},
+    {"id": "routing.undo", "spec": "§4", "since": "1.9", "title": "undo takes a delivered item back once; the index drops it", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "as": "r", "args": {"client": "c", "file": "plums", "targets": "auto", "source": "android-media:5"}},
+      {"op": "undo", "args": {"client": "c", "receipt": "r"}, "expect": {"result": {"result": "undone"}}},
+      {"op": "undo", "args": {"client": "c", "receipt": "r"}, "expect": {"error": "http", "status": 409}},
+      {"op": "resolve", "args": {"client": "c", "receipt": "r"}, "expect": {"error": "http", "status": 404}},
+      {"op": "receipts", "args": {"client": "c"}, "expect": {"result": {"receipts": [{"result": "undone", "source": "android-media:5"}]}}},
+      {"op": "sources", "args": {"client": "c"}, "expect": {"result": {"sources": []}}},
+      {"op": "sources", "args": {"client": "c", "since": "2000-01-01T00:00:00Z"}, "expect": {"result": {"sources": [{"sha256": "$sha256:plums", "result": "undone"}]}}}
+    ]},
+    {"id": "routing.receipts-pages", "spec": "§4", "since": "1.11", "title": "receipts page newest first through next", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto"}},
+      {"op": "ingest", "args": {"client": "c", "file": "figs", "targets": "auto"}},
+      {"op": "ingest", "args": {"client": "c", "file": "dates", "targets": "auto"}},
+      {"op": "receipts", "as": "p", "args": {"client": "c", "limit": 2}, "expect": {"result": {"receipts": [{"filename": "dates.txt"}, {"filename": "figs.txt"}], "next": {"$type": "integer"}}}},
+      {"op": "receipts", "args": {"client": "c", "limit": 2, "before": "p"}, "expect": {"result": {"receipts": [{"filename": "plums.txt"}], "next": null}}}
+    ]},
+    {"id": "routing.source-carried", "spec": "§4", "since": "1.11", "title": "source and bytes travel with the file into the receipt and the index", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto", "source": "android-media:41"}, "expect": {"result": {"receipts": [{"source": "android-media:41", "bytes": 10}]}}},
+      {"op": "sources", "args": {"client": "c"}, "expect": {"result": {"sources": [{"sha256": "$sha256:plums", "bytes": 10, "source": "android-media:41", "result": "live"}], "next": null}}},
+      {"op": "sources", "args": {"client": "c", "prefix": "android-"}, "expect": {"result": {"sources": {"$len": 1}}}},
+      {"op": "sources", "args": {"client": "c", "prefix": "ios-"}, "expect": {"result": {"sources": []}}}
+    ]},
+    {"id": "routing.source-refused", "spec": "§4", "since": "1.11", "title": "a source with a control character or over 256 bytes is 400", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto", "source": "android-media:\u0007"}, "expect": {"error": "http", "status": 400}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto", "source": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"}, "expect": {"error": "http", "status": 400}}
+    ]},
+    {"id": "routing.sources-pages", "spec": "§4", "since": "1.11", "title": "the index pages through next, and the whole index is every page", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto", "source": "android-media:1"}},
+      {"op": "ingest", "args": {"client": "c", "file": "figs", "targets": "auto", "source": "android-media:2"}},
+      {"op": "ingest", "args": {"client": "c", "file": "dates", "targets": "auto", "source": "android-media:3"}},
+      {"op": "sources", "as": "p", "args": {"client": "c", "limit": 2}, "expect": {"result": {"sources": {"$len": 2}, "next": {"$type": "string"}}}},
+      {"op": "sources", "args": {"client": "c", "limit": 2, "after": "p"}, "expect": {"result": {"sources": {"$len": 1}, "next": null}}},
+      {"op": "mark"},
+      {"op": "sources_all", "args": {"client": "c", "limit": 2}, "expect": {"result": {"sources": {"$len": 3}}}},
+      {"op": "requests", "expect": {"result": {"GET /_hmc/api/ingest/sources": 2}}}
+    ]},
+    {"id": "routing.repeated-cursor", "spec": "§4", "since": "1.11", "title": "a next already seen is an error, never a loop", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto"}},
+      {"op": "ingest", "args": {"client": "c", "file": "figs", "targets": "auto"}},
+      {"op": "mock", "args": {"stuck_cursor": true}},
+      {"op": "mark"},
+      {"op": "sources_all", "args": {"client": "c", "limit": 1}, "expect": {"error": "contract"}},
+      {"op": "requests", "expect": {"result": {"GET /_hmc/api/ingest/sources": {"$max": 2}}}}
+    ]},
+    {"id": "routing.claim", "spec": "§4", "since": "1.11", "title": "claim attaches a source to a live upload and names what HMC never saw", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto"}},
+      {"op": "claim", "args": {"client": "c", "files": [{"file": "plums", "source": "android-media:9"}, {"file": "figs", "source": "android-media:10"}]}, "expect": {"result": {"claimed": ["$sha256:plums"], "unknown": ["$sha256:figs"]}}},
+      {"op": "sources", "args": {"client": "c"}, "expect": {"result": {"sources": [{"sha256": "$sha256:plums", "source": "android-media:9"}]}}}
+    ]},
+    {"id": "routing.claim-batches", "spec": "§4", "since": "1.11", "title": "more than 500 items go in batches of at most 500", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mark"},
+      {"op": "claim", "args": {"client": "c", "unknown": 501}, "expect": {"result": {"claimed": [], "unknown": {"$len": 501}}}},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/ingest/claim": 2}}}
+    ]},
+    {"id": "routing.upload-limit", "spec": "§4", "since": "1.9", "title": "an upload over HMC's limit is 413", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"fail": {"method": "POST", "path": "/_hmc/api/ingest", "status": 413}}},
+      {"op": "ingest", "args": {"client": "c", "file": "plums", "targets": "auto"}, "expect": {"error": "http", "status": 413}}
+    ]},
+    {"id": "routing.index-absent-on-older-hmc", "spec": "§4", "since": "1.11", "title": "an HMC before 1.11 answers ingest/sources 404", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"fail": {"method": "GET", "path": "/_hmc/api/ingest/sources", "status": 404}}},
+      {"op": "sources", "args": {"client": "c"}, "expect": {"error": "http", "status": 404}}
+    ]},
+    {"id": "routing.search-and-resolve", "spec": "§4", "since": "1.9", "title": "search every app as the person; resolve a uri to where it opens", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "search", "args": {"client": "c", "q": "apples"}, "expect": {"result": {"q": "apples", "apps": [{"app": "demo", "status": "ok", "partial": false, "rows": {"$has": {"from": {"app": "demo", "uri": "hm://demo/note/1", "label": "First note"}}}}]}}},
+      {"op": "resolve", "args": {"client": "c", "uri": "hm://demo/note/1"}, "expect": {"result": {"uri": "hm://demo/note/1", "app": "demo", "kind": "note", "url": "/demo/notes/1", "label": "First note"}}},
+      {"op": "resolve", "args": {"client": "c", "uri": "hm://nope/note/1"}, "expect": {"error": "http", "status": 404}},
+      {"op": "resolve", "args": {"client": "c", "uri": "hm://demo/note/999"}, "expect": {"error": "http", "status": 404}}
+    ]},
+    {"id": "views.document", "spec": "§13", "since": "1.13", "title": "the views come from the path the app's document names, the first entity the home", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v", "expect": {"result": {"home": "note", "help": {"$type": "string"}, "theme": {"scheme": "light", "accent": "#3366cc"}, "ask": true, "entities": [{"kind": "note", "layouts": ["list", "custom:demo.board"], "search": true, "page": "cursor"}, {"kind": "photo", "layouts": ["gallery", "list"], "random": true, "histogram": true, "picture": true}, {"kind": "trip", "page": "none", "layouts": ["timeline", "list"]}, {"kind": "place", "layouts": ["map", "list"]}, {"kind": "album", "page": "none", "layouts": ["list"]}, {"kind": "collection", "page": "none", "layouts": ["list"]}]}}}
+    ]},
+    {"id": "views.language", "spec": "§13", "since": "1.13", "title": "texts in the household language, en when it has none, a field without a label by its key", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d", "lang": "ru"}, "expect": {"result": {"help": "Демо.\n\nЗаметки и фото.", "entities": [{"title": "Заметки", "actions": [{"id": "edit", "label": "Изменить"}, {"id": "suggest", "label": "Suggest label"}, {"id": "delete", "label": "Удалить"}, {"id": "attach", "label": "Attach files"}, {"id": "new", "label": "New note"}]}, {"title": "Photos", "fields": [{"key": "caption", "label": "caption"}, {"key": "image", "label": "image"}, {"key": "preview", "label": "preview"}, {"key": "taken", "label": "taken"}, {"key": "clip", "label": "clip"}, {"key": "attachment", "label": "attachment"}, {"key": "favorite", "label": "Favourites"}, {"key": "place", "label": "place"}, {"key": "description", "label": "Description"}, {"key": "album", "label": "Albums"}]}, {"title": "Trips"}, {"title": "Places"}, {"title": "Albums"}, {"title": "Collections"}]}}},
+      {"op": "views", "args": {"app": "d", "lang": "de"}, "expect": {"result": {"entities": [{"title": "Notes"}, {"title": "Photos"}, {"title": "Trips"}, {"title": "Places"}, {"title": "Albums"}, {"title": "Collections"}]}}}
+    ]},
+    {"id": "views.stranger-refused", "spec": "§13", "since": "1.13", "title": "the views refuse a request without a person's token", "steps": [
+      {"op": "app", "args": {"base": "/demo/"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "expect": {"error": "unauthenticated"}}
+    ]},
+    {"id": "views.unknown-type-dropped", "spec": "§13", "since": "1.14", "title": "a field of a type the client does not know is dropped, the entity still drawn", "steps": [
+      {"op": "parse_views", "args": {"document": "views-ahead"}, "as": "v", "expect": {"result": {"entities": [{"kind": "note", "fields": [{"key": "label", "type": "text", "label": "label"}], "layouts": ["custom:demo.board", "list"]}]}}}
+    ]},
+    {"id": "views.refused-documents", "spec": "§13", "since": "1.13", "title": "another format, or an entity without a title field, is refused", "steps": [
+      {"op": "parse_views", "args": {"document": "views-next-format"}, "expect": {"error": "contract"}},
+      {"op": "parse_views", "args": {"document": "views-no-title"}, "expect": {"error": "contract"}}
+    ]},
+    {"id": "views.layout-fallback", "spec": "§13", "since": "1.15", "title": "the first layout the client can draw; a custom one only with its module, else the web view", "steps": [
+      {"op": "parse_views", "args": {"document": "views-ahead"}, "as": "v"},
+      {"op": "layout", "args": {"views": "v", "kind": "note"}, "expect": {"result": "list"}},
+      {"op": "layout", "args": {"views": "v", "kind": "note", "modules": ["demo.board"]}, "expect": {"result": "custom:demo.board"}},
+      {"op": "parse_views", "args": {"document": "views-custom-only"}, "as": "w"},
+      {"op": "layout", "args": {"views": "w", "kind": "note"}, "expect": {"result": "web"}}
+    ]},
+    {"id": "views.list-pages", "spec": "§13", "since": "1.13", "title": "a list pages through next; every page together is the whole list", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "limit": 2}, "as": "p1", "expect": {"result": {"items": {"$len": 2}, "next": {"$type": "string"}}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "limit": 2, "after": "p1"}, "as": "p2", "expect": {"result": {"items": [{"id": "p3"}, {"id": "p2"}], "next": {"$type": "string"}}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "limit": 2, "after": "p2"}, "expect": {"result": {"items": [{"id": "p1"}], "next": null}}},
+      {"op": "list_all", "args": {"app": "d", "views": "v", "kind": "photo", "limit": 2}, "expect": {"result": {"items": [{"id": "p5"}, {"id": "p4"}, {"id": "p3"}, {"id": "p2"}, {"id": "p1"}]}}}
+    ]},
+    {"id": "views.page-none", "spec": "§13", "since": "1.13", "title": "page none answers everything at once", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "trip"}, "expect": {"result": {"items": [{"id": "t1", "name": "Spring trip", "places": {"$len": 2}}, {"id": "t2", "start": "2025-12-20"}], "next": null}}}
+    ]},
+    {"id": "views.repeated-cursor", "spec": "§13", "since": "1.13", "title": "a list's next already seen is an error, never a loop", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "mock", "args": {"stuck_cursor": true}},
+      {"op": "list_all", "args": {"app": "d", "views": "v", "kind": "photo", "limit": 2}, "expect": {"error": "contract"}}
+    ]},
+    {"id": "views.search", "spec": "§13", "since": "1.13", "title": "q narrows a searchable list", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "note", "q": "apples"}, "expect": {"result": {"items": [{"id": "1", "label": "First note"}], "next": null}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "note", "q": "nothing like it"}, "expect": {"result": {"items": [], "next": null}}}
+    ]},
+    {"id": "views.detail", "spec": "§13", "since": "1.13", "title": "a detail carries every field; an unknown id is 404", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "detail", "args": {"app": "d", "views": "v", "kind": "photo", "id": "p1"}, "expect": {"result": {"id": "p1", "caption": "Photo 1", "clip": null, "favorite": true, "place": "hm://demo/place/c1"}}},
+      {"op": "detail", "args": {"app": "d", "views": "v", "kind": "photo", "id": "p9"}, "expect": {"error": "http", "status": 404}}
+    ]},
+    {"id": "views.action-when", "spec": "§13", "since": "1.28", "title": "an item action with `when` is offered only on items whose enum field holds a listed choice; run on another item the app answers 400 and changes nothing (hmtrip#127)", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v", "expect": {"result": {"entities": [{"kind": "note"}, {"kind": "photo"}, {"kind": "trip"}, {"kind": "place", "actions": [
+        {"id": "edit-city", "scope": "item", "form": ["name"], "when": {"kind": ["city"]}},
+        {"id": "edit-sight", "scope": "item", "form": ["name", "open"], "when": {"kind": ["sight"]}}]}, {"kind": "album"}, {"kind": "collection"}]}}},
+      {"op": "offered", "args": {"app": "d", "views": "v", "kind": "place", "id": "c1"}, "expect": {"result": ["edit-city"]}},
+      {"op": "offered", "args": {"app": "d", "views": "v", "kind": "place", "id": "s1"}, "expect": {"result": ["edit-sight"]}},
+      {"op": "offered", "args": {"app": "d", "views": "v", "kind": "note", "id": "1"}, "expect": {"result": ["edit", "suggest", "delete", "attach"]}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "place", "action": "edit-city", "id": "s1", "form": {"name": "Not a city"}}, "expect": {"error": "http", "status": 400}},
+      {"op": "detail", "args": {"app": "d", "views": "v", "kind": "place", "id": "s1"}, "expect": {"result": {"id": "s1", "name": "A sight", "kind": "sight"}}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "place", "action": "edit-sight", "id": "s1", "form": {"name": "A sight"}}, "expect": {"result": {"id": "s1", "kind": "sight"}}}
+    ]},
+    {"id": "sync.snapshot-paging", "spec": "§16", "since": "1.29", "title": "a snapshot carries every visible item of the carried kinds with its files; its pages keep the first page's as_of, and an item written during the walk leaves it for the next one", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "sync_all", "args": {"app": "d"}, "expect": {"result": {"as_of": 12, "changes": [{"uri": "hm://demo/note/1", "rev": 1, "item": {"id": "1", "shared": true}, "resources": []},
+        {"uri": "hm://demo/photo/p1", "rev": 2, "resources": [{"path": "icon.svg", "mime": "image/svg+xml", "optional": true}, {"mime": "application/pdf", "optional": false}, {"mime": "application/vnd.apple.pkpass", "optional": false}]},
+        {"uri": "hm://demo/photo/p2"}, {"uri": "hm://demo/photo/p3"}, {"uri": "hm://demo/photo/p4"}, {"uri": "hm://demo/photo/p5"},
+        {"uri": "hm://demo/trip/t1"}, {"uri": "hm://demo/trip/t2"}, {"uri": "hm://demo/place/c1", "rev": 9}, {"uri": "hm://demo/place/s1", "rev": 10},
+        {"uri": "hm://demo/album/a1", "rev": 11, "item": {"id": "a1", "title": "Winter"}}, {"uri": "hm://demo/album/a2", "rev": 12}]}}},
+      {"op": "sync", "args": {"app": "d", "limit": 4}, "as": "p1", "expect": {"result": {"as_of": 12, "next": {"$type": "string"}, "changes": {"$len": 4}}}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "place", "action": "edit-city", "id": "c1", "form": {"name": "Renamed city"}}},
+      {"op": "sync", "args": {"app": "d", "after": "p1", "limit": 4}, "as": "p2", "expect": {"result": {"as_of": 12, "next": {"$type": "string"}, "changes": {"$len": 4}}}},
+      {"op": "sync", "args": {"app": "d", "after": "p2", "limit": 4}, "expect": {"result": {"as_of": 12, "next": null, "changes": [{"uri": "hm://demo/place/s1"}, {"uri": "hm://demo/album/a1"}, {"uri": "hm://demo/album/a2"}]}}},
+      {"op": "sync_all", "args": {"app": "d", "since": 12}, "expect": {"result": {"as_of": 13, "changes": [{"uri": "hm://demo/place/c1", "rev": 13, "item": {"name": "Renamed city"}}]}}}
+    ]},
+    {"id": "sync.since", "spec": "§16", "since": "1.29", "title": "a walk since a revision carries each item changed after it once, at its latest, and nothing when nothing changed", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "sync_all", "args": {"app": "d", "limit": 3}, "as": "s", "expect": {"result": {"as_of": 12, "changes": {"$len": 12}}}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "place", "action": "edit-city", "id": "c1", "form": {"name": "Once"}}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "note", "action": "edit", "id": "1", "form": {"label": "Changed"}}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "place", "action": "edit-city", "id": "c1", "form": {"name": "Twice"}}},
+      {"op": "sync_all", "args": {"app": "d", "since": "s", "limit": 1}, "as": "s2", "expect": {"result": {"as_of": 15, "changes": [
+        {"uri": "hm://demo/note/1", "rev": 14, "item": {"label": "Changed"}}, {"uri": "hm://demo/place/c1", "rev": 15, "item": {"name": "Twice"}}]}}},
+      {"op": "sync_all", "args": {"app": "d", "since": "s2"}, "expect": {"result": {"as_of": 15, "changes": []}}}
+    ]},
+    {"id": "sync.tombstone", "spec": "§16", "since": "1.29", "title": "a delete arrives as a tombstone; an item the person may no longer see arrives as a tombstone with reason revoked; a tombstone for an item never held is allowed", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "client", "as": "cb"},
+      {"op": "login", "args": {"client": "cb", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "app", "args": {"client": "cb", "app": "demo"}, "as": "db"},
+      {"op": "sync_all", "args": {"app": "db"}, "as": "b0", "expect": {"result": {"as_of": 12, "changes": {"$has": {"uri": "hm://demo/note/1"}}}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "new", "op_id": "t-new", "form": {"label": "Short-lived"}}, "as": "w", "expect": {"result": {"status": 201, "uri": "hm://demo/note/2", "rev": 13}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "delete", "id": "2", "op_id": "t-del", "base_rev": {"walk": "w"}}, "expect": {"result": {"status": 204, "rev": 14, "item": null}}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "note", "action": "edit", "id": "1", "form": {"shared": false}}},
+      {"op": "sync_all", "args": {"app": "d", "since": 12}, "expect": {"result": {"as_of": 15, "changes": [
+        {"uri": "hm://demo/note/2", "rev": 14, "deleted": true}, {"uri": "hm://demo/note/1", "rev": 15, "item": {"shared": false}}]}}},
+      {"op": "sync_all", "args": {"app": "db", "since": "b0"}, "expect": {"result": {"as_of": 15, "changes": [
+        {"uri": "hm://demo/note/2", "rev": 14, "deleted": true}, {"uri": "hm://demo/note/1", "rev": 15, "deleted": true, "reason": "revoked"}]}}}
+    ]},
+    {"id": "sync.stale-cursor", "spec": "§16", "since": "1.29", "title": "a since older than the kept tombstones, or ahead of the log, is 410; a new snapshot then walks on", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "sync_all", "args": {"app": "d"}, "as": "s", "expect": {"result": {"as_of": 12}}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "place", "action": "edit-city", "id": "c1", "form": {"name": "Moved on"}}},
+      {"op": "mock", "args": {"prune_tombstones": true}},
+      {"op": "sync", "args": {"app": "d", "since": "s"}, "expect": {"error": "http", "status": 410}},
+      {"op": "sync", "args": {"app": "d", "since": 99}, "expect": {"error": "http", "status": 410}},
+      {"op": "sync", "args": {"app": "d", "since": "x"}, "expect": {"error": "http", "status": 400}},
+      {"op": "sync_all", "args": {"app": "d"}, "as": "s2", "expect": {"result": {"as_of": 13, "changes": {"$len": 12}}}},
+      {"op": "sync_all", "args": {"app": "d", "since": "s2"}, "expect": {"result": {"as_of": 13, "changes": []}}}
+    ]},
+    {"id": "sync.scope", "spec": "§16", "since": "1.29", "title": "scope changes when what the person may see changes as a whole; no access to the app is 403", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "client", "as": "cb"},
+      {"op": "login", "args": {"client": "cb", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "app", "args": {"client": "cb", "app": "demo"}, "as": "db"},
+      {"op": "sync_all", "args": {"app": "db"}, "expect": {"result": {"scope": "fb911331ebc13947"}}},
+      {"op": "set_access", "args": {"client": "c", "handle": "bob", "levels": {"demo": "admin"}}},
+      {"op": "sync_all", "args": {"app": "db"}, "expect": {"result": {"scope": "e6b1084b20077f1c"}}},
+      {"op": "set_access", "args": {"client": "c", "handle": "bob", "levels": {"demo": "off"}}},
+      {"op": "sync", "args": {"app": "db"}, "expect": {"error": "forbidden"}}
+    ]},
+    {"id": "sync.idempotent-write", "spec": "§16", "since": "1.29", "title": "an operation repeated with its Idempotency-Key is answered once and creates once; the key with another body is 409", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "new", "op_id": "op-1", "form": {"label": "Offline"}}, "expect": {"result": {"status": 201, "uri": "hm://demo/note/2", "rev": 13, "item": {"id": "2", "label": "Offline"}}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "new", "op_id": "op-1", "form": {"label": "Offline"}}, "expect": {"result": {"status": 201, "uri": "hm://demo/note/2", "rev": 13}}},
+      {"op": "list_all", "args": {"app": "d", "views": "v", "kind": "note"}, "expect": {"result": {"items": {"$len": 2}}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "new", "op_id": "op-1", "form": {"label": "Another"}}, "expect": {"result": {"status": 409}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "new", "op_id": "op-2", "form": {"label": "Another"}}, "expect": {"result": {"status": 201, "uri": "hm://demo/note/3", "rev": 14}}},
+      {"op": "sync_all", "args": {"app": "d", "since": 12}, "expect": {"result": {"as_of": 14, "changes": {"$len": 2}}}}
+    ]},
+    {"id": "sync.if-match", "spec": "§16", "since": "1.29", "title": "an edit or delete from an old rev is 412 with the current item and writes nothing; one of a deleted item is 410 with its tombstone; a queued edit bases on the ETag before it", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "sync_all", "args": {"app": "d"}, "as": "s"},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "edit", "id": "1", "op_id": "e1", "base_rev": {"walk": "s", "uri": "hm://demo/note/1"}, "form": {"label": "First edit"}}, "as": "w1", "expect": {"result": {"status": 200, "rev": 13, "uri": "hm://demo/note/1"}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "edit", "id": "1", "op_id": "e2", "base_rev": {"walk": "s", "uri": "hm://demo/note/1"}, "form": {"label": "From the old copy"}}, "expect": {"result": {"status": 412, "rev": 13, "current": {"id": "1", "label": "First edit"}}}},
+      {"op": "detail", "args": {"app": "d", "views": "v", "kind": "note", "id": "1"}, "expect": {"result": {"label": "First edit"}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "edit", "id": "1", "op_id": "e3", "base_rev": {"walk": "w1"}, "form": {"label": "Queued after"}}, "as": "w3", "expect": {"result": {"status": 200, "rev": 14}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "delete", "id": "1", "op_id": "d1", "base_rev": {"walk": "w1"}}, "expect": {"result": {"status": 412, "rev": 14}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "delete", "id": "1", "op_id": "d2", "base_rev": {"walk": "w3"}}, "as": "w4", "expect": {"result": {"status": 204, "rev": 15}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "edit", "id": "1", "op_id": "e4", "base_rev": {"walk": "w3"}, "form": {"label": "Too late"}}, "expect": {"result": {"status": 410, "tombstone": {"uri": "hm://demo/note/1", "rev": 15, "deleted": true}}}}
+    ]},
+    {"id": "sync.stage-put", "spec": "§16", "since": "1.33", "title": "a file is staged under a client UUID; the same bytes again are the same stage (200), other bytes under the UUID are 409 and change nothing; an unattached stage reads back and deletes, and deleting is repeatable", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001", "file": "plums"}, "expect": {"result": {"status": 201, "stage": {"id": "0a000000-0000-4000-8000-000000000001", "sha256": "$sha256:plums", "attached": null}}}},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001", "file": "plums"}, "expect": {"result": {"status": 200, "stage": {"id": "0a000000-0000-4000-8000-000000000001", "sha256": "$sha256:plums", "bytes": 10, "mime": "text/plain", "name": "plums.txt", "attached": null, "expires": {"$type": "string"}}}}},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001", "file": "figs"}, "expect": {"result": {"status": 409, "stage": {"id": "0a000000-0000-4000-8000-000000000001", "sha256": "$sha256:plums"}}}},
+      {"op": "stage_get", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001"}, "expect": {"result": {"id": "0a000000-0000-4000-8000-000000000001", "sha256": "$sha256:plums", "attached": null}}},
+      {"op": "stage_delete", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001"}, "expect": {"result": null}},
+      {"op": "stage_get", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001"}, "expect": {"error": "http", "status": 404}},
+      {"op": "stage_delete", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001"}, "expect": {"result": null}},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001", "file": "figs"}, "expect": {"result": {"status": 201, "stage": {"id": "0a000000-0000-4000-8000-000000000001", "sha256": "$sha256:figs", "attached": null}}}}
+    ]},
+    {"id": "sync.stage-attach", "spec": "§16", "since": "1.33", "title": "an action names its stages and attaches all or none: one expired stage is 410 and the other stays unattached, the item gains no file; staged again, both attach in one write and come as the item's files and Resources", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001", "file": "plums"}, "expect": {"result": {"status": 201, "stage": {"id": "0a000000-0000-4000-8000-000000000001", "sha256": "$sha256:plums", "attached": null}}}},
+      {"op": "mock", "args": {"expire_stages": true}},
+      {"op": "stage_get", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001"}, "expect": {"error": "http", "status": 410}},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000002", "file": "figs"}, "expect": {"result": {"status": 201, "stage": {"id": "0a000000-0000-4000-8000-000000000002", "sha256": "$sha256:figs", "attached": null}}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "attach", "id": "1", "op_id": "att-a", "form": {"files": ["0a000000-0000-4000-8000-000000000001", "0a000000-0000-4000-8000-000000000002"]}}, "expect": {"result": {"status": 410, "stage": "0a000000-0000-4000-8000-000000000001"}}},
+      {"op": "stage_get", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000002"}, "expect": {"result": {"attached": null}}},
+      {"op": "sync_all", "args": {"app": "d"}, "expect": {"result": {"changes": {"$has": {"uri": "hm://demo/note/1", "resources": []}}}}},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000003", "file": "plums"}, "expect": {"result": {"status": 201, "stage": {"id": "0a000000-0000-4000-8000-000000000003", "sha256": "$sha256:plums", "attached": null}}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "attach", "id": "1", "op_id": "att-b", "form": {"files": ["0a000000-0000-4000-8000-000000000003", "0a000000-0000-4000-8000-000000000002"]}}, "expect": {"result": {"status": 200, "uri": "hm://demo/note/1", "item": {"id": "1", "files": {"$len": 2}}}}},
+      {"op": "stage_get", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000002"}, "expect": {"result": {"attached": "hm://demo/note/1"}}},
+      {"op": "sync_all", "args": {"app": "d"}, "expect": {"result": {"changes": {"$has": {"uri": "hm://demo/note/1", "resources": {"$len": 2}}}}}}
+    ]},
+    {"id": "sync.stage-attached", "spec": "§16", "since": "1.33", "title": "a repeat of the attach's Idempotency-Key answers what it answered and attaches nothing twice; any other operation naming an attached stage is 409, and deleting it is 409; the same bytes under its UUID still answer 200", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001", "file": "plums"}, "expect": {"result": {"status": 201, "stage": {"id": "0a000000-0000-4000-8000-000000000001", "sha256": "$sha256:plums", "attached": null}}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "attach", "id": "1", "op_id": "att-1", "form": {"files": ["0a000000-0000-4000-8000-000000000001"]}}, "expect": {"result": {"status": 200, "item": {"files": {"$len": 1}}}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "attach", "id": "1", "op_id": "att-1", "form": {"files": ["0a000000-0000-4000-8000-000000000001"]}}, "expect": {"result": {"status": 200, "item": {"files": {"$len": 1}}}}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "attach", "id": "1", "op_id": "att-2", "form": {"files": ["0a000000-0000-4000-8000-000000000001"]}}, "expect": {"result": {"status": 409, "stage": "0a000000-0000-4000-8000-000000000001"}}},
+      {"op": "stage_delete", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001"}, "expect": {"error": "http", "status": 409}},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001", "file": "figs"}, "expect": {"result": {"status": 409, "stage": {"sha256": "$sha256:plums", "attached": "hm://demo/note/1"}}}},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001", "file": "plums"}, "expect": {"result": {"status": 200, "stage": {"attached": "hm://demo/note/1"}}}}
+    ]},
+    {"id": "sync.stage-person", "spec": "§16", "since": "1.33", "title": "a stage belongs to the person who made it: another person's UUID is 404 to read and 400 to attach, and the same UUID from each is two stages", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "client", "as": "cb"},
+      {"op": "login", "args": {"client": "cb", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "app", "args": {"client": "cb", "app": "demo"}, "as": "db"},
+      {"op": "stage", "args": {"app": "db", "id": "0a000000-0000-4000-8000-000000000001", "file": "plums"}, "expect": {"result": {"status": 201, "stage": {"id": "0a000000-0000-4000-8000-000000000001", "sha256": "$sha256:plums", "attached": null}}}},
+      {"op": "stage_get", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001"}, "expect": {"error": "http", "status": 404}},
+      {"op": "write", "args": {"app": "d", "views": "v", "kind": "note", "action": "attach", "id": "1", "op_id": "att-x", "form": {"files": ["0a000000-0000-4000-8000-000000000001"]}}, "expect": {"error": "http", "status": 400}},
+      {"op": "stage", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001", "file": "figs"}, "expect": {"result": {"status": 201, "stage": {"id": "0a000000-0000-4000-8000-000000000001", "sha256": "$sha256:figs", "attached": null}}}},
+      {"op": "stage_get", "args": {"app": "db", "id": "0a000000-0000-4000-8000-000000000001"}, "expect": {"result": {"sha256": "$sha256:plums", "attached": null}}},
+      {"op": "stage_get", "args": {"app": "d", "id": "0a000000-0000-4000-8000-000000000001"}, "expect": {"result": {"sha256": "$sha256:figs"}}}
+    ]},
+    {"id": "views.detail-not-visible", "spec": "§13", "since": "1.16", "title": "an item another person may not see is 404 to them, not 403", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "note", "action": "new", "form": {"label": "Alice only", "text": "mine"}}, "as": "n", "expect": {"result": {"id": "2", "shared": false}}},
+      {"op": "client", "as": "cb"},
+      {"op": "login", "args": {"client": "cb", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "app", "args": {"client": "cb", "app": "demo"}, "as": "db"},
+      {"op": "views", "args": {"app": "db"}, "as": "vb"},
+      {"op": "list", "args": {"app": "db", "views": "vb", "kind": "note"}, "expect": {"result": {"items": [{"id": "1"}]}}},
+      {"op": "detail", "args": {"app": "db", "views": "vb", "kind": "note", "id": "2"}, "expect": {"error": "http", "status": 404}}
+    ]},
+    {"id": "views.random", "spec": "§13", "since": "1.14", "title": "a random draw is up to limit items, next null", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "order": "random", "limit": 3}, "expect": {"result": {"items": {"$len": 3}, "next": null}}}
+    ]},
+    {"id": "views.histogram", "spec": "§13", "since": "1.14", "title": "months newest first; until restarts the list at a month", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "histogram", "args": {"app": "d", "views": "v", "kind": "photo"}, "expect": {"result": {"buckets": [{"key": "2026-05", "count": 1}, {"key": "2026-04", "count": 1}, {"key": "2026-03", "count": 1}, {"key": "2026-02", "count": 1}, {"key": "2026-01", "count": 1}]}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "until": "2026-03"}, "expect": {"result": {"items": [{"id": "p3"}, {"id": "p2"}, {"id": "p1"}], "next": null}}}
+    ]},
+    {"id": "views.choice-filter", "spec": "§13", "since": "1.15", "title": "a choice filter lists its choices and narrows the list; another id is 404", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "choices", "args": {"app": "d", "views": "v", "kind": "photo", "filter": "album"}, "expect": {"result": {"items": [{"id": "a1", "title": "Winter"}, {"id": "a2", "title": "Spring"}]}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "filter": {"album": "a1"}}, "expect": {"result": {"items": [{"id": "p1"}, {"id": "p2"}], "next": null}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "filter": {"album": "a9"}}, "expect": {"error": "http", "status": 404}}
+    ]},
+    {"id": "views.filter-membership", "spec": "§13", "since": "1.54", "title": "a choice filter's membership field lists the choices each item is in, so a carried copy filters as the list does (hmtree#153)", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo"}, "expect": {"result": {"items": [{"id": "p5", "album": ["hm://demo/album/a2"]}, {"id": "p4", "album": ["hm://demo/album/a2"]}, {"id": "p3", "album": ["hm://demo/album/a2"]}, {"id": "p2", "album": ["hm://demo/album/a1"]}, {"id": "p1", "album": ["hm://demo/album/a1"]}]}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "filter": {"album": "a2"}}, "expect": {"result": {"items": [{"id": "p3"}, {"id": "p4"}, {"id": "p5"}], "next": null}}}
+    ]},
+    {"id": "views.field-filter", "spec": "§13", "since": "1.16", "title": "a bool, a ref and combined field filters narrow the list; a bad bool is 400", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "filter": {"favorite": true}}, "expect": {"result": {"items": [{"id": "p3"}, {"id": "p1"}], "next": null}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "filter": {"place": "c1"}}, "expect": {"result": {"items": [{"id": "p2"}, {"id": "p1"}], "next": null}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "filter": {"favorite": true, "place": "c1"}}, "expect": {"result": {"items": [{"id": "p1"}], "next": null}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "filter": {"favorite": "yes"}}, "expect": {"error": "http", "status": 400}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "filter": {"colour": "red"}}, "expect": {"error": "contract"}}
+    ]},
+    {"id": "views.picture", "spec": "§13", "since": "1.16", "title": "a search by picture is one short page, next null", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "photo", "q": "sunset", "match": "picture", "limit": 6}, "expect": {"result": {"items": {"$len": 2}, "next": null}}}
+    ]},
+    {"id": "views.action-item-input", "spec": "§13", "since": "1.30", "title": "an action form can pick an item: the value is the picked item's id, offered from the list of the kind `of`; an id that is no item of that kind is 400 and changes nothing; the form starts from the item's ref of the same key as an id (hmtree#139)", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v", "expect": {"result": {"entities": [{"kind": "note"}, {"kind": "photo", "actions": [
+        {"id": "date", "scope": "many", "form": ["taken"]},
+        {"id": "set-place", "scope": "item", "form": ["place"]},
+        {"id": "describe", "scope": "item", "form": ["description"]}]}, {"kind": "trip"}, {"kind": "place"}, {"kind": "album"}, {"kind": "collection"}]}}},
+      {"op": "list_all", "args": {"app": "d", "views": "v", "kind": "place"}, "expect": {"result": {"items": [{"id": "c1"}, {"id": "s1"}]}}},
+      {"op": "detail", "args": {"app": "d", "views": "v", "kind": "photo", "id": "p1"}, "as": "it", "expect": {"result": {"place": "hm://demo/place/c1"}}},
+      {"op": "prefill", "args": {"views": "v", "kind": "photo", "action": "set-place", "item": "it"}, "expect": {"result": {"place": "c1"}}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "photo", "action": "set-place", "id": "p1", "form": {"place": "nowhere"}}, "expect": {"error": "http", "status": 400}},
+      {"op": "detail", "args": {"app": "d", "views": "v", "kind": "photo", "id": "p1"}, "expect": {"result": {"place": "hm://demo/place/c1"}}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "photo", "action": "set-place", "id": "p1", "form": {"place": "s1"}}, "expect": {"result": {"id": "p1", "place": "hm://demo/place/s1"}}},
+      {"op": "detail", "args": {"app": "d", "views": "v", "kind": "photo", "id": "p1"}, "expect": {"result": {"place": "hm://demo/place/s1"}}},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "photo", "action": "set-place", "id": "p1", "form": {"place": "c1"}}, "expect": {"result": {"id": "p1", "place": "hm://demo/place/c1"}}}
+    ]},
+    {"id": "views.item-action", "spec": "§13", "since": "1.13", "title": "an item action answers the fresh item; one the person may not run is 403", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "note", "action": "edit", "id": "1", "form": {"label": "Renamed"}}, "expect": {"result": {"id": "1", "label": "Renamed"}}},
+      {"op": "detail", "args": {"app": "d", "views": "v", "kind": "note", "id": "1"}, "expect": {"result": {"label": "Renamed"}}},
+      {"op": "client", "as": "cb"},
+      {"op": "login", "args": {"client": "cb", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "app", "args": {"client": "cb", "app": "demo"}, "as": "db"},
+      {"op": "views", "args": {"app": "db"}, "as": "vb"},
+      {"op": "act", "args": {"app": "db", "views": "vb", "kind": "note", "action": "edit", "id": "1", "form": {"label": "Bob's"}}, "expect": {"error": "forbidden"}},
+      {"op": "act", "args": {"app": "db", "views": "vb", "kind": "note", "action": "edit", "form": {"label": "Bob's"}}, "expect": {"error": "contract"}}
+    ]},
+    {"id": "views.action-refused", "spec": "§13", "since": "1.13", "title": "a value the app refuses is 400 and nothing changes", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "note", "action": "edit", "id": "1", "form": {"label": ""}}, "expect": {"error": "http", "status": 400}},
+      {"op": "detail", "args": {"app": "d", "views": "v", "kind": "note", "id": "1"}, "expect": {"result": {"label": "First note"}}}
+    ]},
+    {"id": "views.entity-action", "spec": "§13", "since": "1.16", "title": "an entity action creates: the new item, then in the list", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "note", "action": "new", "form": {"label": "Plums", "text": "buy plums"}}, "as": "n", "expect": {"result": {"id": {"$type": "string"}, "label": "Plums"}}},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "note", "q": "plums"}, "expect": {"result": {"items": [{"label": "Plums"}], "next": null}}}
+    ]},
+    {"id": "views.many-action", "spec": "§13", "since": "1.16", "title": "a many action sends ids and answers the changed items", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "mark"},
+      {"op": "act", "args": {"app": "d", "views": "v", "kind": "photo", "action": "date", "ids": ["p1", "p2"], "form": {"taken": "2025-01"}}, "expect": {"result": {"items": [{"id": "p1", "taken": "2025-01"}, {"id": "p2", "taken": "2025-01"}]}}},
+      {"op": "requests", "expect": {"result": {"POST /demo/api/v1/photos/date": 1}}}
+    ]},
+    {"id": "views.create-choice", "spec": "§13", "since": "1.16", "title": "a choice filter is created into; the new choice is listed", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "create_choice", "args": {"app": "d", "views": "v", "kind": "photo", "filter": "album", "form": {"title": "Summer"}}, "expect": {"result": {"id": "a3", "title": "Summer"}}},
+      {"op": "choices", "args": {"app": "d", "views": "v", "kind": "photo", "filter": "album"}, "expect": {"result": {"items": {"$len": 3}}}},
+      {"op": "create_choice", "args": {"app": "d", "views": "v", "kind": "photo", "filter": "album", "form": {"title": " "}}, "expect": {"error": "http", "status": 400}}
+    ]},
+    {"id": "views.prefill", "spec": "§13", "since": "1.13", "title": "an action form starts from the item's fields of the same keys", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "detail", "args": {"app": "d", "views": "v", "kind": "note", "id": "1"}, "as": "it"},
+      {"op": "prefill", "args": {"views": "v", "kind": "note", "action": "edit", "item": "it"}, "expect": {"result": {"label": "First note", "shared": true}}},
+      {"op": "prefill", "args": {"views": "v", "kind": "note", "action": "new", "item": "it"}, "expect": {"result": {"label": "First note", "text": {"$type": "string"}}}}
+    ]},
+    {"id": "views.ask", "spec": "§13", "since": "1.16", "title": "ask answers text and the refs it is drawn from; an empty question is 400", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "ask", "args": {"app": "d", "views": "v", "q": "what is here?"}, "expect": {"result": {"answer": {"$type": "string"}, "refs": ["hm://demo/note/1", "hm://demo/photo/p1"]}}},
+      {"op": "ask", "args": {"app": "d", "views": "v", "q": ""}, "expect": {"error": "http", "status": 400}}
+    ]},
+    {"id": "views.open-ref", "spec": "§13", "since": "1.13", "title": "a ref of a declared kind opens its detail; another app's goes through HMC's resolve", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "mark"},
+      {"op": "open_ref", "args": {"app": "d", "views": "v", "uri": "hm://demo/place/c1"}, "expect": {"result": {"via": "detail", "kind": "place", "item": {"id": "c1", "name": "A city"}}}},
+      {"op": "open_ref", "args": {"app": "d", "views": "v", "uri": "hm://other/thing/1"}, "expect": {"error": "http", "status": 404}},
+      {"op": "requests", "expect": {"result": {"GET /demo/api/v1/places/c1": 1, "GET /_hmc/api/resolve": 1}}}
+    ]},
+    {"id": "views.token-renewed", "spec": "§13", "since": "1.13", "title": "a list through the mount renews a refused token once and retries", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d"}, "as": "v"},
+      {"op": "mock", "args": {"refuse_issued_access": true}},
+      {"op": "mark"},
+      {"op": "list", "args": {"app": "d", "views": "v", "kind": "trip"}, "expect": {"result": {"items": {"$len": 2}}}},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/refresh": 1, "GET /demo/api/v1/trips": 2}}}
+    ]},
+    {"id": "person.account", "spec": "§4", "since": "1.12", "title": "every person reads their own account, the household language with it", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "client", "as": "b"},
+      {"op": "login", "args": {"client": "b", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "account", "args": {"client": "c"}, "expect": {"result": {"handle": "alice", "is_admin": true, "email": "", "language": "en"}}},
+      {"op": "account", "args": {"client": "b"}, "expect": {"result": {"handle": "bob", "is_admin": false, "language": "en"}}}
+    ]},
+    {"id": "person.email", "spec": "§4", "since": "1.12", "title": "a person sets and clears their email; a value HMC refuses is 400", "steps": [
+      {"op": "client", "as": "b"},
+      {"op": "login", "args": {"client": "b", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "set_email", "args": {"client": "b", "email": "bob@example.org"}, "expect": {"result": {"email": "bob@example.org"}}},
+      {"op": "set_email", "args": {"client": "b", "email": ""}, "expect": {"result": {"email": ""}}},
+      {"op": "set_email", "args": {"client": "b", "email": "not an address"}, "expect": {"error": "http", "status": 400}},
+      {"op": "account", "args": {"client": "b"}, "expect": {"result": {"email": ""}}}
+    ]},
+    {"id": "person.passphrase-change", "spec": "§4", "since": "1.12", "title": "a passphrase change ends every session and the caller goes on with a new pair", "steps": [
+      {"op": "store", "as": "s"},
+      {"op": "client", "args": {"store": "s"}, "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "snapshot", "args": {"store": "s"}, "as": "before"},
+      {"op": "change_passphrase", "args": {"client": "c", "current": "wrong-pass", "new": "a-new-long-passphrase"}, "expect": {"error": "http", "status": 400}},
+      {"op": "compare", "args": {"a": "s", "b": "before"}, "expect": {"result": "same"}},
+      {"op": "change_passphrase", "args": {"client": "c", "current": "alice-pass", "new": "a-new-long-passphrase"}, "expect": {"result": {"user": "alice"}}},
+      {"op": "compare", "args": {"a": "s", "b": "before"}, "expect": {"result": "differs"}},
+      {"op": "refresh", "args": {"client": "c"}, "expect": {"result": {"user": "alice"}}},
+      {"op": "me", "args": {"client": "c"}, "expect": {"result": {"sub": "alice"}}},
+      {"op": "store", "args": {"from": "before"}, "as": "old"},
+      {"op": "client", "args": {"store": "old"}, "as": "o"},
+      {"op": "refresh", "args": {"client": "o"}, "expect": {"error": "unauthenticated"}},
+      {"op": "client", "as": "n"},
+      {"op": "login", "args": {"client": "n", "user": "alice", "passphrase": "alice-pass"}, "expect": {"error": "unauthenticated"}},
+      {"op": "login", "args": {"client": "n", "user": "alice", "passphrase": "a-new-long-passphrase"}, "expect": {"result": {"user": "alice"}}}
+    ]},
+    {"id": "person.admin-routes-hidden", "spec": "§4", "since": "1.12", "title": "an admin route is 404 to a person who is not an admin, and the session is kept", "steps": [
+      {"op": "client", "as": "b"},
+      {"op": "login", "args": {"client": "b", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "mark"},
+      {"op": "people", "args": {"client": "b"}, "expect": {"error": "http", "status": 404}},
+      {"op": "attention", "args": {"client": "b"}, "expect": {"error": "http", "status": 404}},
+      {"op": "settings_config", "args": {"client": "b"}, "expect": {"error": "http", "status": 404}},
+      {"op": "system", "args": {"client": "b"}, "expect": {"error": "http", "status": 404}},
+      {"op": "ops_apps", "args": {"client": "b"}, "expect": {"error": "http", "status": 404}},
+      {"op": "audit_events", "args": {"client": "b"}, "expect": {"error": "http", "status": 404}},
+      {"op": "signed_in", "args": {"client": "b"}, "expect": {"result": true}},
+      {"op": "me", "args": {"client": "b"}, "expect": {"result": {"sub": "bob"}}},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/refresh": 0}}}
+    ]},
+    {"id": "person.people", "spec": "§4", "since": "1.12", "title": "an admin lists people and the levels each app accepts; an unknown handle is 404", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "people", "args": {"client": "c"}, "expect": {"result": {"people": [{"handle": "alice", "is_admin": true, "access": {"demo": "admin"}}, {"handle": "bob", "access": {"demo": "user"}}], "apps": [{"app": "demo", "levels": ["off", "user", "admin"]}], "links": [{"id": "wiki"}]}}},
+      {"op": "person", "args": {"client": "c", "handle": "bob"}, "expect": {"result": {"handle": "bob", "disabled": false, "failed": {}}}},
+      {"op": "person", "args": {"client": "c", "handle": "zed"}, "expect": {"error": "http", "status": 404}}
+    ]},
+    {"id": "person.create", "spec": "§4", "since": "1.12", "title": "an admin creates a person who can sign in; a taken handle or a weak passphrase is 400", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "create_person", "args": {"client": "c", "handle": "carol", "display": "Carol", "passphrase": "carol-long-passphrase"}, "expect": {"result": {"handle": "carol", "is_admin": false, "access": {"demo": "off"}}}},
+      {"op": "create_person", "args": {"client": "c", "handle": "carol", "passphrase": "carol-long-passphrase"}, "expect": {"error": "http", "status": 400}},
+      {"op": "create_person", "args": {"client": "c", "handle": "dave", "passphrase": "short"}, "expect": {"error": "http", "status": 400}},
+      {"op": "client", "as": "k"},
+      {"op": "login", "args": {"client": "k", "user": "carol", "passphrase": "carol-long-passphrase"}, "expect": {"result": {"user": "carol"}}}
+    ]},
+    {"id": "person.last-admin", "spec": "§4", "since": "1.12", "title": "the last enabled admin can be neither demoted nor disabled", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "update_person", "args": {"client": "c", "handle": "alice", "is_admin": false}, "expect": {"error": "http", "status": 400}},
+      {"op": "update_person", "args": {"client": "c", "handle": "alice", "disabled": true}, "expect": {"error": "http", "status": 400}},
+      {"op": "update_person", "args": {"client": "c", "handle": "bob", "display": "Robert"}, "expect": {"result": {"value": {"display": "Robert"}, "refused": null}}}
+    ]},
+    {"id": "person.access", "spec": "§4", "since": "1.12", "title": "an admin sets app levels and link tiles; an app, link or level not listed is 400", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "set_access", "args": {"client": "c", "handle": "bob", "levels": {"demo": "admin"}, "links": {"wiki": true}}, "expect": {"result": {"value": {"access": {"demo": "admin"}, "links": ["wiki"]}, "refused": null}}},
+      {"op": "set_access", "args": {"client": "c", "handle": "bob", "levels": {"demo": "owner"}}, "expect": {"error": "http", "status": 400}},
+      {"op": "set_access", "args": {"client": "c", "handle": "bob", "levels": {"other": "user"}}, "expect": {"error": "http", "status": 400}},
+      {"op": "set_access", "args": {"client": "c", "handle": "bob", "links": {"blog": true}}, "expect": {"error": "http", "status": 400}}
+    ]},
+    {"id": "person.refused-push", "spec": "§4", "since": "1.12", "title": "a 502 from a write is an answer: HMC kept the change, the body is the fresh read, the app named", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"refuse_push": true}},
+      {"op": "update_person", "args": {"client": "c", "handle": "bob", "display": "Robert"}, "expect": {"result": {"value": {"display": "Robert"}, "refused": {"$type": "string"}}}},
+      {"op": "set_access", "args": {"client": "c", "handle": "bob", "levels": {"demo": "off"}}, "expect": {"result": {"value": {"access": {"demo": "off"}}, "refused": {"$type": "string"}}}},
+      {"op": "person", "args": {"client": "c", "handle": "bob"}, "expect": {"result": {"display": "Robert", "access": {"demo": "off"}}}},
+      {"op": "put_settings", "args": {"client": "c", "values": {"language": "ru"}}, "expect": {"result": {"value": {"values": {"language": {"value": "ru"}}}, "refused": {"$type": "string"}}}},
+      {"op": "mock", "args": {"fail": {"path": "/_hmc/api/people/bob", "status": 502}}},
+      {"op": "update_person", "args": {"client": "c", "handle": "bob", "display": "Bob"}, "expect": {"error": "http", "status": 502}}
+    ]},
+    {"id": "person.passphrase-reset", "spec": "§4", "since": "1.12", "title": "a reset passphrase is shown once and replaces the old one; a set one is checked", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "reset_passphrase", "args": {"client": "c", "handle": "bob"}, "as": "pw", "expect": {"result": "shown"}},
+      {"op": "client", "as": "k"},
+      {"op": "login", "args": {"client": "k", "user": "bob", "passphrase": "bob-pass"}, "expect": {"error": "unauthenticated"}},
+      {"op": "login", "args": {"client": "k", "user": "bob", "passphrase_of": "pw"}, "expect": {"result": {"user": "bob"}}},
+      {"op": "set_passphrase", "args": {"client": "c", "handle": "bob", "passphrase": "short"}, "expect": {"error": "http", "status": 400}},
+      {"op": "set_passphrase", "args": {"client": "c", "handle": "bob", "passphrase": "bob-long-passphrase"}, "expect": {"result": {"value": {"handle": "bob"}, "refused": null}}}
+    ]},
+    {"id": "person.attention", "spec": "§4", "since": "1.12", "title": "attention orders open items first; a red one needs a reason to be acknowledged", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "attention", "args": {"client": "c"}, "expect": {"result": {"summary": {"level": "red", "red": 1, "yellow": 1, "acked": 0}, "items": [{"key": "health:demo", "severity": "red", "ack": null}, {"key": "newer:demo@0.0.2", "update": {"app": "demo", "tag": "v0002"}}]}}},
+      {"op": "acknowledge", "args": {"client": "c", "key": "health:demo"}, "expect": {"error": "http", "status": 400}},
+      {"op": "acknowledge", "args": {"client": "c", "key": "health:demo", "reason": "known, a restart is planned"}, "expect": {"result": {"summary": {"level": "yellow", "acked": 1}, "items": [{"key": "newer:demo@0.0.2"}, {"key": "health:demo", "ack": {"by": "alice", "reason": "known, a restart is planned"}}]}}},
+      {"op": "acknowledge", "args": {"client": "c", "key": "health:demo", "reason": "again"}, "expect": {"error": "http", "status": 400}}
+    ]},
+    {"id": "person.attention.dismiss", "spec": "§4", "since": "1.53", "title": "a dismissed item leaves the list and every count; an acknowledged one can be dismissed, a red one needs a reason", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "acknowledge", "args": {"client": "c", "key": "health:demo", "dismiss": true}, "expect": {"error": "http", "status": 400}},
+      {"op": "acknowledge", "args": {"client": "c", "key": "health:demo", "reason": "known", "dismiss": true}, "expect": {"result": {"summary": {"level": "yellow", "red": 0, "yellow": 1, "acked": 0}, "items": [{"key": "newer:demo@0.0.2"}]}}},
+      {"op": "acknowledge", "args": {"client": "c", "key": "newer:demo@0.0.2"}, "expect": {"result": {"summary": {"level": "green", "acked": 1}}}},
+      {"op": "acknowledge", "args": {"client": "c", "key": "newer:demo@0.0.2", "dismiss": true}, "expect": {"result": {"summary": {"level": "green", "red": 0, "yellow": 0, "acked": 0}, "items": []}}},
+      {"op": "acknowledge", "args": {"client": "c", "key": "health:demo", "reason": "again", "dismiss": true}, "expect": {"error": "http", "status": 400}}
+    ]},
+    {"id": "person.attention.header", "spec": "§4", "since": "1.27", "title": "every Attention item carries the same header: an update its offered and running tags for HMC and an app alike, a Ruleset and an audit item a subject, status and reason (HMC#332, hmobile#167)", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"attention_actions": true, "attention_kinds": true}},
+      {"op": "mark"},
+      {"op": "attention", "args": {"client": "c"}, "expect": {"result": {"items": [
+        {"key": "health:demo", "subject": "HMdemo", "status": "Health check failing", "reason": "It is not answering its health check.", "facts": [{"label": "After", "value": "update"}]},
+        {"key": "future:demo@v0002"},
+        {"key": "legacy:demo@v0002"},
+        {"key": "newer:demo@0.0.2", "subject": "HMdemo", "status": "Update available", "reason": "", "update": {"tag": "v0002", "running": "v0001"}},
+        {"key": "newer:hmc@v1890", "subject": "HMC", "status": "Update available", "reason": "", "update": {"tag": "v1890", "running": "v1880"}},
+        {"key": "refresh:demo@v0002"},
+        {"key": "ruleset:7", "subject": "Ruleset Inbox", "status": "New items", "update": null, "facts": [{"label": "Source", "value": "Shared drive"}, {"label": "New items", "value": "3"}]},
+        {"key": "secret-read:41", "subject": "demo-secret", "status": "Secret read on the host", "reason": "Read by root in the last day.", "update": null}]}}},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/attention/ack": 0, "POST /_hmc/api/system/update": 0, "POST /_hmc/api/ops/apps/demo/update": 0}}}
+    ]},
+    {"id": "person.attention.actions", "spec": "§4", "since": "1.19", "title": "an Attention update keeps its action verbatim and starts what it declares: HMC through system/update, never ops/apps/hmc; an unknown action starts nothing (hmkit#306, hmobile#131)", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"attention_actions": true}},
+      {"op": "attention", "args": {"client": "c"}, "expect": {"result": {"items": [
+        {"key": "health:demo"},
+        {"key": "future:demo@v0002", "update": {"app": "demo", "action": "migrate"}},
+        {"key": "legacy:demo@v0002", "update": {"app": "demo", "tag": "v0002"}},
+        {"key": "newer:demo@0.0.2", "update": {"app": "demo", "action": "update"}},
+        {"key": "newer:hmc@v1890", "update": {"app": "hmc", "tag": "v1890", "action": "hmc"}},
+        {"key": "refresh:demo@v0002", "update": {"app": "demo", "action": "refresh"}}]}}},
+      {"op": "mark"},
+      {"op": "attention_update", "args": {"client": "c", "key": "newer:hmc@v1890"}, "expect": {"result": {"action": "hmc", "started": {"tag": "v1890"}}}},
+      {"op": "attention_update", "args": {"client": "c", "key": "future:demo@v0002"}, "expect": {"result": {"action": "migrate", "started": null}}},
+      {"op": "attention_update", "args": {"client": "c", "key": "refresh:demo@v0002"}, "expect": {"result": {"action": "refresh", "started": {"$type": "object"}}}},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/system/update": 1, "POST /_hmc/api/ops/apps/hmc/update": 0,
+        "POST /_hmc/api/ops/apps/demo/refresh": 1, "POST /_hmc/api/ops/apps/demo/update": 0, "POST /_hmc/api/ops/apps/demo/migrate": 0}}}
+    ]},
+    {"id": "person.attention.legacy", "spec": "§4", "since": "1.19", "title": "an Attention update with no action, from before the field, is a managed-app update", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"attention_actions": true}},
+      {"op": "mark"},
+      {"op": "attention_update", "args": {"client": "c", "key": "legacy:demo@v0002"}, "expect": {"result": {"action": null, "started": {"$type": "object"}}}},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/ops/apps/demo/update": 1, "POST /_hmc/api/system/update": 0}}}
+    ]},
+    {"id": "person.home", "spec": "§4", "since": "1.52", "title": "Home is the person's own: an order and a default set by one client are what another client reads, a PUT keeps what it leaves out, and default null clears it", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "home", "args": {"client": "c"}, "expect": {"result": {"available": true, "order": [], "default": null, "apps": ["demo"]}}},
+      {"op": "put_home", "args": {"client": "c", "order": ["link:9", "demo"]}, "expect": {"result": {"order": ["demo"], "default": null}}},
+      {"op": "put_home", "args": {"client": "c", "default": "demo"}, "expect": {"result": {"order": ["demo"], "default": "demo"}}},
+      {"op": "client", "as": "d"},
+      {"op": "login", "args": {"client": "d", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "apps", "args": {"client": "d"}, "expect": {"result": {"apps": [{"app": "demo", "default": true}]}}},
+      {"op": "home", "args": {"client": "d"}, "expect": {"result": {"order": ["demo"], "default": "demo"}}},
+      {"op": "put_home", "args": {"client": "d", "default": null}, "expect": {"result": {"order": ["demo"], "default": null}}},
+      {"op": "apps", "args": {"client": "c"}, "expect": {"result": {"apps": [{"app": "demo", "default": false}]}}}
+    ]},
+    {"id": "person.home.refused", "spec": "§4", "since": "1.52", "title": "a default must be one of the person's apps, and an order has no duplicate or empty key; a refusal changes nothing", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "put_home", "args": {"client": "c", "default": "nosuchapp"}, "expect": {"error": "http", "status": 400}},
+      {"op": "put_home", "args": {"client": "c", "order": ["demo", "demo"]}, "expect": {"error": "http", "status": 400}},
+      {"op": "put_home", "args": {"client": "c", "order": [""]}, "expect": {"error": "http", "status": 400}},
+      {"op": "home", "args": {"client": "c"}, "expect": {"result": {"order": [], "default": null}}}
+    ]},
+    {"id": "person.badges", "spec": "§4", "since": "1.51", "title": "one snapshot per person: each tile's count is its open Attention plus the app's items, the total adds them once, a read changes nothing, and acknowledging or clearing an item lowers it", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "apps", "args": {"client": "c"}, "expect": {"result": {"apps": [{"app": "demo", "badge": true}], "contract": "1.57", "hmc": "0.00.1"}}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"available": true, "complete": true, "total": 4, "hmc": {"attention": 0}, "as_of": {"$type": "string"}, "apps": [{"app": "demo", "state": "ok", "attention": 2, "incoming": 2, "count": 4, "as_of": {"$type": "string"}}]}}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"total": 4, "apps": [{"app": "demo", "attention": 2, "incoming": 2}]}}},
+      {"op": "attention", "args": {"client": "c"}, "expect": {"result": {"summary": {"acked": 0}}}},
+      {"op": "acknowledge", "args": {"client": "c", "key": "health:demo", "reason": "known, a restart is planned"}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"total": 3, "apps": [{"app": "demo", "attention": 1, "incoming": 2, "count": 3}]}}},
+      {"op": "mock", "args": {"attention_resolve": ["newer:demo@0.0.2"], "badge": {"alice": []}}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"complete": true, "total": 0, "hmc": {"attention": 0}, "apps": [{"app": "demo", "state": "ok", "attention": 0, "incoming": 0, "count": 0}]}}}
+    ]},
+    {"id": "person.badges.once", "spec": "§4", "since": "1.51", "title": "an Attention key seen twice counts once, and an app item an Attention item names counts under attention only; acknowledged it is the app's again, and when it comes back it is attention's again", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"attention_badge": true}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"total": 4, "apps": [{"app": "demo", "attention": 3, "incoming": 1, "count": 4}]}}},
+      {"op": "acknowledge", "args": {"client": "c", "key": "incoming:demo/a2"}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"total": 4, "apps": [{"app": "demo", "attention": 2, "incoming": 2, "count": 4}]}}},
+      {"op": "mock", "args": {"attention_resolve": ["incoming:demo/a2"]}},
+      {"op": "mock", "args": {"attention_badge": true}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"total": 4, "apps": [{"app": "demo", "attention": 3, "incoming": 1, "count": 4}]}}}
+    ]},
+    {"id": "person.badges.hmc", "spec": "§4", "since": "1.51", "title": "an Attention item about no app, or about HMC itself, counts toward the total with no tile", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"attention_actions": true, "attention_kinds": true}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"total": 10, "hmc": {"attention": 3}, "apps": [{"app": "demo", "attention": 5, "incoming": 2, "count": 7}]}}}
+    ]},
+    {"id": "person.badges.member", "spec": "§4", "since": "1.51", "title": "a person who is not an admin counts only their own items, Attention a true 0; access taken away removes the tile and its count", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "client", "as": "b"},
+      {"op": "login", "args": {"client": "b", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "badges", "args": {"client": "b"}, "expect": {"result": {"complete": true, "total": 1, "hmc": {"attention": 0}, "apps": [{"app": "demo", "state": "ok", "attention": 0, "incoming": 1, "count": 1}]}}},
+      {"op": "set_access", "args": {"client": "c", "handle": "bob", "levels": {"demo": "off"}}},
+      {"op": "apps", "args": {"client": "b"}, "expect": {"result": {"apps": {"$len": 0}}}},
+      {"op": "badges", "args": {"client": "b"}, "expect": {"result": {"complete": true, "total": 0, "apps": {"$len": 0}}}}
+    ]},
+    {"id": "person.badges.failed", "spec": "§4", "since": "1.51", "title": "an app that cannot be read is failed, never 0, and the total is not complete; after one good read it is stale with that read", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"badge_fail": true}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"complete": false, "total": 2, "apps": [{"app": "demo", "state": "failed", "attention": 2, "incoming": null, "count": 2, "as_of": null}]}}},
+      {"op": "mock", "args": {"badge_fail": false}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"complete": true, "apps": [{"app": "demo", "state": "ok", "incoming": 2}]}}},
+      {"op": "mock", "args": {"badge_fail": true, "badge": {"alice": ["a1"]}}},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"complete": false, "total": 4, "apps": [{"app": "demo", "state": "stale", "incoming": 2, "count": 4, "as_of": {"$type": "string"}}]}}}
+    ]},
+    {"id": "person.badges.older-hmc", "spec": "§4", "since": "1.51", "title": "an HMC before 1.51 has no badges: the client says so without asking, and shows no count", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"hmc_contract": "1.50"}},
+      {"op": "mark"},
+      {"op": "badges", "args": {"client": "c"}, "expect": {"result": {"available": false}}},
+      {"op": "requests", "expect": {"result": {"GET /_hmc/api/badges": 0}}}
+    ]},
+    {"id": "person.settings", "spec": "§4", "since": "1.12", "title": "HMC's settings in the §6 shape: a secret only as set, writes all or nothing, the household language reaches every account", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "client", "as": "b"},
+      {"op": "login", "args": {"client": "b", "user": "bob", "passphrase": "bob-pass"}},
+      {"op": "settings_schema", "args": {"client": "c"}, "expect": {"result": {"keys": {"$has": "language"}}}},
+      {"op": "settings_config", "args": {"client": "c"}, "expect": {"result": {"values": {"language": {"value": "en", "source": "default"}, "openai_key": {"set": false}}}}},
+      {"op": "put_settings", "args": {"client": "c", "values": {"timezone": "Europe/Berlin", "language": "xx"}}, "expect": {"error": "http", "status": 400}},
+      {"op": "settings_config", "args": {"client": "c"}, "expect": {"result": {"values": {"timezone": {"value": "UTC"}}}}},
+      {"op": "put_settings", "args": {"client": "c", "values": {"language": "ru"}}, "expect": {"result": {"value": {"values": {"language": {"value": "ru", "source": "page"}}}, "refused": null}}},
+      {"op": "account", "args": {"client": "b"}, "expect": {"result": {"language": "ru"}}}
+    ]},
+    {"id": "person.system", "spec": "§4", "since": "1.12", "title": "system reports HMC itself; an update only to a newer tag", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "system", "args": {"client": "c"}, "expect": {"result": {"version": {"running": {"$type": "string"}, "newer": ["v1890"]}, "recovery": {"set": true}, "scopes": {"$has": "audit.read"}, "pages": ["cloudflare", "house", "offsite", "policy", "recovery"]}}},
+      {"op": "update_hmc", "args": {"client": "c", "tag": "v0001"}, "expect": {"error": "http", "status": 400}},
+      {"op": "update_hmc", "args": {"client": "c", "tag": "v1890"}, "expect": {"result": {"tag": "v1890", "from": {"$type": "string"}}}}
+    ]},
+    {"id": "person.api-tokens", "spec": "§4", "since": "1.12", "title": "an API token's text is shown once; its scopes change and it is revoked", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "create_token", "args": {"client": "c", "name": "dashboard", "scopes": ["audit.read"]}, "as": "t", "expect": {"result": {"token": {"name": "dashboard", "scopes": ["audit.read"], "revoked": false}, "text": "shown"}}},
+      {"op": "system", "args": {"client": "c"}, "expect": {"result": {"api_tokens": {"$has": {"name": "dashboard"}}}}},
+      {"op": "create_token", "args": {"client": "c", "name": "dashboard", "scopes": ["audit.read"]}, "expect": {"error": "http", "status": 400}},
+      {"op": "create_token", "args": {"client": "c", "name": "other", "scopes": ["everything"]}, "expect": {"error": "http", "status": 400}},
+      {"op": "set_token_scopes", "args": {"client": "c", "token": "t", "scopes": ["apps.read", "audit.read"]}, "expect": {"result": {"scopes": ["apps.read", "audit.read"]}}},
+      {"op": "revoke_token", "args": {"client": "c", "token": "t"}, "expect": {"result": {"revoked": true}}},
+      {"op": "revoke_token", "args": {"client": "c", "token": "t"}, "expect": {"error": "http", "status": 404}}
+    ]},
+    {"id": "person.ops", "spec": "§4", "since": "1.12", "title": "an update is started, a second one while it runs is 409, a person's restart without its word is 400 (1.45), the operation is polled until finished", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "ops_apps", "args": {"client": "c"}, "expect": {"result": {"apps": [{"app": "demo", "owner": "hmc", "tag": "v0001", "busy": false, "tags_available": ["v0002"]}, {"app": "pad", "tag": "v0003", "tags_available": []}]}}},
+      {"op": "ops_run", "args": {"client": "c", "app_id": "demo", "action": "update", "tag": "v0009"}, "expect": {"error": "http", "status": 400}},
+      {"op": "ops_run", "args": {"client": "c", "app_id": "nope", "action": "restart", "confirm": "restart"}, "expect": {"error": "http", "status": 404}},
+      {"op": "ops_run", "args": {"client": "c", "app_id": "demo", "action": "update", "tag": "v0002"}, "as": "op", "expect": {"result": {"op": {"$type": "integer"}}}},
+      {"op": "ops_run", "args": {"client": "c", "app_id": "demo", "action": "restart", "confirm": "restart"}, "expect": {"error": "http", "status": 409}},
+       {"op": "ops_run", "args": {"client": "c", "app_id": "demo", "action": "restart"}, "expect": {"error": "http", "status": 400}},
+      {"op": "ops_wait", "args": {"client": "c", "app_id": "demo", "op": "op"}, "expect": {"result": {"kind": "update", "state": "ok", "to_image": "registry.example/demo:v0002"}}},
+      {"op": "ops_apps", "args": {"client": "c"}, "expect": {"result": {"apps": [{"tag": "v0002", "busy": false}, {"app": "pad", "tag": "v0003", "tags_available": []}]}}}
+    ]},
+    {"id": "person.ops-bearer", "spec": "§4", "since": "1.12", "title": "ops take a renewed Bearer token like every route: a refused one is renewed once", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"refuse_issued_access": true}},
+      {"op": "mark"},
+      {"op": "ops_apps", "args": {"client": "c"}, "expect": {"result": {"apps": {"$len": 2}}}},
+      {"op": "requests", "expect": {"result": {"POST /_hmc/api/refresh": 1, "GET /_hmc/api/ops/apps": 2}}}
+    ]},
+    {"id": "person.audit", "spec": "§4", "since": "1.12", "title": "audit events page newest first through next; filters narrow them", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "audit_events", "args": {"client": "c", "limit": 100}, "as": "p1", "expect": {"result": {"events": {"$len": 100}, "next": {"$type": "integer"}}}},
+      {"op": "audit_events", "args": {"client": "c", "limit": 100, "before": "p1"}, "as": "p2", "expect": {"result": {"events": {"$len": 100}, "next": {"$type": "integer"}}}},
+      {"op": "audit_events", "args": {"client": "c", "limit": 100, "before": "p2"}, "expect": {"result": {"events": {"$len": 50}, "next": null}}},
+      {"op": "audit_all", "args": {"client": "c", "limit": 100}, "expect": {"result": {"events": {"$len": 250}}}},
+      {"op": "audit_all", "args": {"client": "c", "action": "access", "limit": 500}, "expect": {"result": {"events": {"$len": 125}}}},
+      {"op": "audit_events", "args": {"client": "c", "limit": 0}, "expect": {"error": "http", "status": 400}}
+    ]},
+    {"id": "person.audit-repeated-cursor", "spec": "§4", "since": "1.12", "title": "an audit next already seen is an error, never a loop", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "mock", "args": {"stuck_cursor": true}},
+      {"op": "audit_all", "args": {"client": "c", "limit": 100}, "expect": {"error": "contract"}}
+    ]}
+  ]
+}

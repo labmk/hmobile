@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""Check native receipt filters and exact destinations on an isolated iPhone 17 Simulator."""
+import argparse
+import json
+import pathlib
+import plistlib
+import runpy
+import subprocess
+root = pathlib.Path(__file__).resolve().parents[1]
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument('--products', type=pathlib.Path, required=True,
+                    help='Build/Products from HMobile and HMobilePinch build-for-testing')
+parser.add_argument('--output', type=pathlib.Path, required=True)
+args = parser.parse_args()
+out = args.output.resolve()
+out.mkdir()
+products = args.products.resolve()
+fixture = runpy.run_path(str(root/'scripts/pinch-fixture.py'))
+helpers = runpy.run_path(str(root/'scripts/pinch-probe'))
+calls = []
+def configure(mock):
+    for i in range(1, 57):
+        status, ext = ('failed', 'HEIC') if i in (1, 12, 19, 25) else ('refused', 'MOV')
+        status, ext = {54: ('undone', 'HEIC'), 55: ('duplicate', 'HEIC'), 56: ('delivered', 'HEIC')}.get(i, (status, ext))
+        mock.HMC_RECEIPTS.append(dict(id=i, owner='alice', parent=None, at=1796309000, sha256=None,
+            filename=f'INVENTED-{i:02}.{ext}', app='demo', hint=None,
+            uri=f'hm://demo/photo/{i}' if i >= 54 else None,
+            label=None, via='upload', result=status, detail='Invented failure reason' if i == 1 else '',
+            source=None, bytes=None, recovers=None))
+    original_receipts = mock.hmc_receipts
+    def receipts(sub, query):
+        calls.append(dict(query))
+        return original_receipts(sub, {**query, 'limit': '3'} if 'result' in query else query)
+    mock.hmc_receipts = receipts
+    def resolve(uri, sub):
+        calls.append({'resolve':uri})
+        label = destinations.get(uri)
+        if label is None: return 404, {'error':'missing invented item'}
+        return 200, dict(uri=uri, label=label, url='probe-'+uri.rsplit('/',1)[1], kind='photo')
+    mock.demo_resolve = resolve
+    original_get = mock.H.do_GET
+    def get(handler):
+        if handler.path.startswith('/_hmc/routing/activity'):
+            who = handler.identity()
+            if not who or mock.hmc_is_admin(who['sub']):
+                return handler.send(403, {'error': 'ordinary member fixture'})
+            calls.append({'activity': handler.path})
+            if handler.path == '/_hmc/routing/activity':
+                return handler.send(200, '<a href="/_hmc/routing/activity?range=7d">Last 7 days</a>', 'text/html')
+            if handler.path == '/_hmc/routing/activity?range=7d':
+                return handler.send(200, '<h1>Activity range: last seven days</h1>', 'text/html')
+            return handler.send(404, {'error': 'unknown test route'})
+        return original_get(handler)
+    mock.H.do_GET = get
+
+destinations = {'hm://demo/photo/56':'Invented delivered destination',
+                'hm://demo/photo/55':'Invented duplicate destination'}
+pages = {'/demo/probe-'+uri.rsplit('/',1)[1]:f'<html><body><h1>{label}</h1></body></html>'
+         for uri,label in destinations.items()}
+def sim(*args):
+    return subprocess.check_output(['xcrun','simctl',*args],text=True).strip()
+device = sim('create','HMC invented receipts','com.apple.CoreSimulator.SimDeviceType.iPhone-17','com.apple.CoreSimulator.SimRuntime.iOS-27-0')
+try:
+    sim('boot',device)
+    sim('bootstatus',device,'-b')
+    app = products/'Debug-iphonesimulator/HMobile.app'
+    sim('install',device,str(app))
+    sim('privacy',device,'revoke','photos','com.arzumani.hmobile')
+    with fixture['start'](root,out,'three',configure=configure,pages=pages) as (origin,_):
+        config = plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes())
+        config = helpers['expand_testroot'](config,products)
+        target = next(iter(helpers['xctestrun_targets'](config)))
+        target.setdefault('TestingEnvironmentVariables',{})['HM_RECEIPTS_PORT'] = origin.rsplit(':',1)[1]
+        target['UITargetAppPath'] = str(app)
+        path = out/'receipts.xctestrun'; path.write_bytes(plistlib.dumps(config))
+        with (out/'test.log').open('w') as log:
+            result = subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination',
+                f'platform=iOS Simulator,id={device}','-parallel-testing-enabled','NO','-collect-test-diagnostics',
+                'never','-only-testing:HMobilePinchUITests/ReceiptFilterChecks','-resultBundlePath',str(out/'receipts.xcresult')],
+                stdout=log,stderr=subprocess.STDOUT)
+        assert not result.returncode
+        log = (out/'test.log').read_text()
+        assert "testFilterPagesDetailsAndExactDestinations]' passed" in log
+        assert "testMemberRoutingActivityReturnsToNativeFilters]' passed" in log
+        assert any(c.get('q') == '*.HEIC' and c.get('result') == 'failed,refused' and c.get('before') == '12' for c in calls)
+        assert [c['activity'] for c in calls if 'activity' in c] == [
+            '/_hmc/routing/activity', '/_hmc/routing/activity?range=7d']
+        assert [c['resolve'] for c in calls if 'resolve' in c] == list(destinations)
+        print('Receipts Simulator flow passed')
+finally:
+    (out/'requests.json').write_text(json.dumps(calls,indent=2))
+    sim('shutdown',device)

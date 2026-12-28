@@ -1,0 +1,1113 @@
+#!/usr/bin/env python3
+"""Unopened native carried apps, cold restart and a socket-disconnected fixture."""
+import argparse
+import atexit
+import base64
+import copy
+from datetime import datetime, timezone
+import secrets
+import hashlib
+import json
+import os
+import pathlib
+import plistlib
+import re
+import runpy
+import socket
+import subprocess
+import threading
+import email.policy
+from email.parser import BytesParser
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = os.environ.get("HM_PROBE_DEVICE", "EFCF49F6-4A74-422E-B934-E97F234238B9")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", type=pathlib.Path, required=True)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--appearance", choices=["light", "dark"], default="light")
+    parser.add_argument("--large", action="store_true")
+    parser.add_argument("--conflict", action="store_true", help="Exercise explicit persisted 412 resolution")
+    parser.add_argument("--browser", action="store_true", help="Activate carried identity through the system-browser handoff")
+    parser.add_argument("--recovery", action="store_true", help="Correct a refusal, recreate offline, reconcile a lost reply and delete offline")
+    parser.add_argument("--upgrade-from", type=pathlib.Path, help="Older Simulator app, replaced without uninstall while an offline draft is retained")
+    parser.add_argument("--delete-check", action="store_true", help="Isolate the native delete confirmation without committing content")
+    parser.add_argument("--accounts", action="store_true", help="Qualify native offline sign-out, account isolation and retained draft ownership")
+    parser.add_argument("--files", action="store_true", help="Create a choice/person offline and attach a provider file through durable staging")
+    parser.add_argument("--trip-files", action="store_true", help="Import an invented booking PDF offline through the declared trip action")
+    parser.add_argument("--passes", action="store_true", help="Cold-open required pass cards, symbols and originals offline")
+    parser.add_argument("--blank-pass-symbols", action="store_true", help="Negative control for the independent displayed-barcode decoder")
+    parser.add_argument("--prepared-edit", action="store_true", help="Edit one carried booking field by tapping it; no proposal is requested")
+    parser.add_argument("--world-map", action="store_true", help="Cold-open every carried geographic pin on bundled country outlines")
+    parser.add_argument("--trip-actions", action="store_true", help="Retain related booking/note commands and boolean edits offline")
+    parser.add_argument("--trip-revision-conflict", action="store_true", help="Inject an unrelated title change while archiving the trip")
+    parser.add_argument("--tree-actions", action="store_true", help="Select a carried spouse and retain a later links edit offline")
+    parser.add_argument("--tree-detach", action="store_true", help="Remove an existing relationship through the declared enum and person inputs")
+    parser.add_argument("--tree-create", action="store_true", help="Create a relative with the deployed enum/string form and retain a sparse person edit")
+    parser.add_argument("--timed-booking", action="store_true", help="Qualify explicit native datetime selections in a durable transport booking")
+    parser.add_argument("--person-create", action="store_true", help="Create a person through the deployed entity form and edit its retained local identity")
+    parser.add_argument("--gap-remedies", action="store_true", help="Resolve carried gaps through conditional native detail actions")
+    parser.add_argument("--record-actions", action="store_true", help="Retain booking note/edit/delete through cold exact replay")
+    parser.add_argument("--tree-management", action="store_true", help="Qualify deployed tree entity and choice creates with dependent local identities")
+    parser.add_argument("--trip-lifecycle", action="store_true", help="Create a trip and every manual category with dependent offline commands")
+    parser.add_argument("--trip-ai-files", action="store_true", help="Retain and replay the public AI text plus staged file request")
+    parser.add_argument("--trip-notes", action="store_true", help="Edit/delete carried notes with cold exact replay")
+    parser.add_argument("--trip-refresh", action="store_true", help="Refresh an already open trip after independent snapshot publications")
+    parser.add_argument("--home-recovery", action="store_true", help="Recover attributed carried failures from Home without relaunch")
+    args = parser.parse_args()
+    if args.trip_refresh:
+        if any([args.trip_notes, args.trip_lifecycle, args.trip_ai_files, args.tree_management, args.person_create, args.tree_actions, args.trip_actions, args.world_map, args.prepared_edit, args.passes, args.files, args.trip_files, args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]): parser.error("Trip refresh is independent")
+        args.trip_actions = True
+    if args.trip_notes:
+        if any([args.trip_lifecycle, args.trip_ai_files, args.tree_management, args.person_create, args.tree_actions, args.trip_actions, args.world_map, args.prepared_edit, args.passes, args.files, args.trip_files, args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]): parser.error("Trip notes are independent")
+        args.trip_actions = True
+    if args.trip_ai_files: args.trip_files = True
+    if args.trip_lifecycle and any([args.tree_management, args.person_create, args.tree_actions, args.trip_actions, args.world_map, args.prepared_edit, args.passes, args.files, args.trip_files, args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]): parser.error("Trip lifecycle is independent")
+    if args.tree_management and any([args.person_create, args.tree_actions, args.trip_actions, args.world_map, args.prepared_edit, args.passes, args.files, args.trip_files, args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]): parser.error("Tree management is an independent scenario")
+    if args.record_actions and (not args.trip_actions or args.gap_remedies or args.timed_booking or args.trip_revision_conflict): parser.error("Record actions require --trip-actions alone")
+    if args.gap_remedies and (not args.trip_actions or args.trip_revision_conflict or args.timed_booking): parser.error("Gap remedies require --trip-actions without revision-conflict/timed-booking")
+    if args.person_create and any([args.tree_actions, args.tree_create, args.tree_detach, args.trip_actions, args.timed_booking, args.gap_remedies, args.world_map, args.prepared_edit, args.passes, args.files, args.trip_files, args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]): parser.error("Person creation is an independent scenario")
+    if args.timed_booking and (not args.trip_actions or args.trip_revision_conflict): parser.error("Timed booking requires --trip-actions without --trip-revision-conflict")
+    if args.tree_create and (not args.tree_actions or args.tree_detach): parser.error("Tree create requires --tree-actions without --tree-detach")
+    if args.tree_detach and not args.tree_actions: parser.error("Tree detach requires --tree-actions")
+    if args.tree_actions and any([args.trip_actions, args.trip_revision_conflict, args.world_map, args.prepared_edit, args.passes, args.files, args.trip_files, args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]): parser.error("Tree actions are independent")
+    if args.trip_revision_conflict and not args.trip_actions: parser.error("Trip revision conflict requires --trip-actions")
+    if args.trip_actions and any([args.world_map, args.prepared_edit, args.passes, args.files, args.trip_files, args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]): parser.error("Trip actions are independent")
+    if args.world_map and any([args.prepared_edit, args.passes, args.files, args.trip_files, args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]): parser.error("World map qualification is independent")
+    if args.blank_pass_symbols and not args.passes: parser.error("Blank symbols require --passes")
+    if args.passes and any([args.files, args.trip_files, args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]): parser.error("Pass qualification is independent")
+    if args.prepared_edit and any([args.passes, args.files, args.trip_files, args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]): parser.error("Prepared edits are independent")
+    file_story = args.files or args.trip_files
+    if args.files and args.trip_files: parser.error("Choose one independent file story")
+    if args.delete_check: args.recovery = True
+    if args.delete_check and args.upgrade_from: parser.error("The focused delete check does not perform an upgrade")
+    if args.recovery and args.conflict: parser.error("Recovery and conflict are independent scenarios")
+    if file_story and any([args.accounts, args.recovery, args.conflict, args.browser, args.upgrade_from, args.delete_check]):
+        parser.error("File qualification is an independent scenario")
+    if args.accounts and any([args.recovery, args.conflict, args.browser, args.upgrade_from]):
+        parser.error("Account isolation is an independent scenario")
+    out = args.output.resolve(); out.mkdir()
+    app_bundle = args.runner.resolve() / "Build/Products/Debug-iphonesimulator/HMobile.app"
+    initial_app = args.upgrade_from.resolve() if args.upgrade_from else app_bundle
+    version = lambda path: plistlib.loads((path / "Info.plist").read_bytes())["CFBundleVersion"]
+    if args.upgrade_from and int(version(initial_app)) >= int(version(app_bundle)):
+        parser.error("Upgrade source must have an older packaged build number")
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    state = {"offline": False, "complete": [], "businessWrites": 0, "offlineBusinessReads": 0, "refuse": False, "refusals": 0, "conflicts": 0, "authExchanges": 0}
+    writes, accepted, revisions, tombstones = [], {}, {}, {}
+    state.update(rejections=0, deletedConflicts=0, lostReplies=0, replays=0, revisionConflicts=0)
+    install_lock = threading.Lock()
+    codes = {}
+    reads, delta = [], {"hmtrip": 0, "hmtree": 0}
+    account_complete, account_delta = {}, {}
+    pdf = runpy.run_path(str(ROOT / "scripts/trip-tools-probe"))["pdf"]()
+    map_svg = b'''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400"><rect width="600" height="400" fill="white"/><path d="M80 80 L500 300" stroke="#808080" stroke-width="8"/><circle cx="80" cy="80" r="45" fill="#ff00ff"/><circle cx="500" cy="300" r="45" fill="#00ffff"/><text x="180" y="200" font-size="28">Invented carried map</text><image href="network-only.png" width="1" height="1"/></svg>'''
+    calendar = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Invented HMC//EN\r\nBEGIN:VEVENT\r\nUID:invented-carried-event\r\nDTSTART:20270503T090000Z\r\nSUMMARY:Invented carried booking\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n"
+    files = {"files/kit.pdf": pdf, "files/map.svg": map_svg, "files/calendar.ics": calendar}
+    file_mimes = {"files/kit.pdf": "application/pdf", "files/map.svg": "image/svg+xml", "files/calendar.ics": "text/calendar"}
+    if args.passes:
+        from PIL import Image
+        import zxingcpp
+        for kind in ["qr", "aztec", "pdf417"]:
+            path = out / (kind + ".png")
+            subprocess.run(["swift", str(ROOT / "scripts/pass-symbol.swift"), "INVENTED-CARRIED-" + kind.upper(), str(path), kind], check=True, stdout=subprocess.DEVNULL)
+            if args.blank_pass_symbols:
+                with Image.open(path) as image: size = image.size
+                Image.new("RGB", size, "white").save(path)
+            files["files/" + kind + ".png"] = path.read_bytes(); file_mimes["files/" + kind + ".png"] = "image/png"
+        files["files/pass.pkpass"] = b"PK\x05\x06" + b"\0" * 18
+        file_mimes["files/pass.pkpass"] = "application/vnd.apple.pkpass"
+    stages, file_answers = {}, {}
+    picked_bytes = pdf.replace(b"Invented trip kit", b"Invented trip doc") if args.trip_files else b"Invented native provider attachment\n"
+    picked_name = "HMC-invented-booking.pdf" if args.trip_files else "HMC-invented-attachment.txt"
+    picked_mime = "application/pdf" if args.trip_files else "text/plain"
+    picked_path = "files/picked.pdf" if args.trip_files else "files/picked.txt"
+    if file_story:
+        groups = subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.apple.DocumentsApp", "groups"], text=True)
+        local = next(line.split("\t", 1)[1] for line in groups.splitlines() if line.startswith("group.com.apple.FileProvider.LocalStorage\t"))
+        provider = pathlib.Path(local) / "File Provider Storage" / picked_name
+        if provider.exists() and provider.read_bytes() != picked_bytes:
+            parser.error("The fixture's provider filename is already occupied by other bytes")
+        provider.write_bytes(picked_bytes)
+        def clear_provider():
+            if provider.exists() and provider.read_bytes() == picked_bytes: provider.unlink()
+        atexit.register(clear_provider)
+    state.update(stageAttempts=[], lostStageReplies=0, lostAttachReplies=0, attachReplays=0, pickedDownloads=0,
+                 metadataFail=False, metadataFailures=0, otherAppSyncsAfterFailure=0, dropOnce=False, dropped=0, syncsAfterDrop=0, proposalAttempts=0)
+
+    def entity(kind, title, fields, layouts=None, actions=None):
+        return {"kind": kind, "title": {"en": title}, "list": {"path": "api/items/" + kind, "search": True},
+                "detail": {"path": "api/items/" + kind + "/{id}"}, "fields": fields,
+                "layouts": layouts or ["list"], "actions": actions or []}
+
+    def field(key, type="text", **extra):
+        return dict(key=key, type=type, **extra)
+
+    trip = entity("trip", "Trips", [field("name", role="title"), field("start", "date", role="date"),
+        field("itinerary", "ref", of="record", many=True), field("kit", "file"), field("map", "image"), field("calendar", "file")], ["custom:hmtrip.itinerary"])
+    record = entity("record", "Bookings", [field("title", role="title"), field("day", "date", role="date"), field("type")])
+    person = entity("person", "People", [field("name", role="title"), field("description"), field("tree", "ref", of="tree")], actions=[{
+        "id": "edit", "label": {"en": "Edit"}, "method": "PATCH", "path": "api/items/person/{id}",
+        "form": [{"key": "name", "type": "string", "label": "Name"}, {"key": "tree", "type": "item", "of": "tree", "label": "Tree"}]}])
+    tree = entity("tree", "Trees", [field("name", role="title")])
+    if args.tree_actions:
+        declarations = json.loads((ROOT / ("docs/fixtures/hmtree-carried-creates.json" if args.tree_create else "docs/fixtures/hmtree-carried-actions.json")).read_text())
+        person["fields"] += declarations["person_fields"]
+        person["actions"] = declarations["person_actions"]
+    if args.person_create:
+        declarations = json.loads((ROOT / "docs/fixtures/hmtree-person-create.json").read_text())
+        person["fields"] += declarations["person_fields"]
+        person["actions"] = declarations["person_actions"]
+    if args.tree_management:
+        declared = json.loads((ROOT / "docs/fixtures/hmtree-tree-creation.json").read_text())
+        person["fields"] = json.loads((ROOT / "docs/fixtures/hmtree-person-create.json").read_text())["person_fields"] + [field("name", role="title")]
+        person["list"].update(path="api/hm/people", filters=[declared["person_filter"]])
+        person["detail"]["path"] = "api/hm/people/{id}"
+        person["actions"] = [declared["person_new"]]
+        tree.clear(); tree.update(declared["tree"])
+    if args.files:
+        person["fields"].append(field("media", "file", many=True))
+        person["list"]["filters"] = [{"key": "tree", "path": "api/trees", "of": "tree", "label": {"en": "Trees"},
+            "create": {"label": {"en": "New tree"}, "form": [{"key": "name", "type": "string", "label": "Name"}]}}]
+        person["actions"] += [
+            {"id": "new", "label": {"en": "New person"}, "method": "POST", "path": "api/items/person", "form": [{"key": "name", "type": "string", "label": "Name"}]},
+            {"id": "attach", "label": {"en": "Attach files"}, "method": "POST", "path": "api/items/person/{id}/attach",
+             "form": [{"key": "files", "type": "file", "many": True, "accepts": ["text/plain"], "max_bytes": 1024, "label": "Files"}]}]
+    if args.recovery:
+        person["actions"] += [
+            {"id": "new", "label": {"en": "New person"}, "method": "POST", "path": "api/items/person", "form": person["actions"][0]["form"]},
+            {"id": "delete", "label": {"en": "Delete"}, "method": "DELETE", "path": "api/items/person/{id}", "form": []}]
+    if args.trip_files:
+        trip.clear(); trip.update(json.loads((ROOT / "docs/fixtures/hmtrip-trip-lifecycle.json").read_text()))
+    views = {"hmtrip": {"schema": "hm-views/1", "entities": [trip, record]},
+             "hmtree": {"schema": "hm-views/1", "entities": [person, tree]}}
+    data = {"hmtrip": {"trip": [], "record": []}, "hmtree": {"person": [], "tree": [{"id": "a", "name": "Invented North"}, {"id": "b", "name": "Invented South"}]}}
+    if args.trip_files:
+        views["hmtrip"]["entities"].append(json.loads((ROOT / "docs/fixtures/hmtrip-document.json").read_text()))
+        data["hmtrip"]["document"] = []
+        if args.trip_ai_files:
+            views["hmtrip"]["entities"].append(json.loads((ROOT / "docs/fixtures/hmtrip-carried-actions.json").read_text())["note"])
+            data["hmtrip"]["note"] = []
+    if args.passes:
+        proposal = json.loads((ROOT / "docs/fixtures/hmtrip-pass-cards.json").read_text())
+        trip["fields"].append(proposal["trip_field"])
+        views["hmtrip"]["entities"].append(proposal["entity"])
+        data["hmtrip"]["pass"] = [{"id": kind, "title": "Invented carried journey", "who": "Invented passenger " + kind,
+            "trip": "hm://hmtrip/trip/t3", "format": kind.upper(), "symbol": "files/" + kind + ".png",
+            "original": {"path": "files/pass.pkpass", "name": "Invented-carried-pass.pkpass", "mime": "application/vnd.apple.pkpass", "bytes": len(files["files/pass.pkpass"])}}
+            for kind in ["qr", "aztec", "pdf417"]]
+    if args.prepared_edit:
+        record["fields"] = [dict(f, type="enum", choices=["transport", "lodging", "activity", "wish", "docref"]) if f["key"] == "type" else f for f in record["fields"]]
+        record["fields"] += [field("place"), field("address"), field("remark")]
+        record["actions"].append(json.loads((ROOT / "docs/fixtures/hmtrip-prepared-edit.json").read_text()))
+    if args.trip_actions:
+        declarations = json.loads((ROOT / "docs/fixtures/hmtrip-carried-actions.json").read_text())
+        trip["actions"] += declarations["trip_actions"]
+        trip["fields"] += [field("archived", "bool"), field("gaps", "ref", of="gap", many=True), field("notes", "ref", of="note", many=True)]
+        record["fields"] += [field("place"), field("address"), field("remark")]
+        views["hmtrip"]["entities"] += [declarations["gap"], declarations["note"]]
+        data["hmtrip"]["note"] = []
+        data["hmtrip"]["gap"] = [{"id": "g3", "message": "Invented missing connection", "remedy": "Record the transfer",
+            "starts": "2027-05-03", "code": "location_discontinuity", "severity": "warn", "ignored": False,
+            "trip": "hm://hmtrip/trip/t3", "records": ["hm://hmtrip/record/r3"]}]
+    if args.trip_lifecycle:
+        trip.clear(); trip.update(json.loads((ROOT / "docs/fixtures/hmtrip-trip-lifecycle.json").read_text()))
+        record.clear(); record.update(json.loads((ROOT / "docs/fixtures/hmtrip-record-actions.json").read_text()))
+        note = json.loads((ROOT / "docs/fixtures/hmtrip-carried-actions.json").read_text())["note"]
+        views["hmtrip"]["entities"].append(note); data["hmtrip"]["note"] = []
+    if args.record_actions:
+        declared = json.loads((ROOT / "docs/fixtures/hmtrip-record-actions.json").read_text())
+        record.clear(); record.update(declared)
+    if args.gap_remedies:
+        views["hmtrip"]["entities"] = [json.loads((ROOT / "docs/fixtures/hmtrip-gap-remedies.json").read_text()) if e["kind"] == "gap" else e for e in views["hmtrip"]["entities"]]
+        data["hmtrip"]["gap"].append({"id": "g4", "message": "Invented missing stay", "remedy": "Record the accommodation", "starts": "2027-05-03", "ends": "2027-05-04", "code": "unaccounted_nights", "severity": "warn", "ignored": False, "trip": "hm://hmtrip/trip/t3", "records": []})
+    if args.timed_booking:
+        timed = json.loads((ROOT / "docs/fixtures/hmtrip-timed-booking.json").read_text())
+        trip["actions"].append(timed["trip_action"])
+        record["fields"] += timed["record_fields"]
+    descriptor = {"path": "files/kit.pdf", "mime": "application/pdf", "name": "Invented-kit.pdf", "bytes": len(pdf)}
+    for number in range(1, 4):
+        data["hmtrip"]["trip"].append({"id": "t" + str(number), "name": "Invented trip " + str(number), "start": "2027-05-0" + str(number), "kit": descriptor, "map": "files/map.svg", "calendar": {"path": "files/calendar.ics", "name": "Invented-calendar.ics", "mime": "text/calendar", "bytes": len(calendar)},
+            "itinerary": ["hm://hmtrip/record/r" + str(number)]})
+        data["hmtrip"]["record"].append({"id": "r" + str(number), "title": "Invented booking " + str(number), "day": "2027-05-0" + str(number), "type": "wish"})
+    if args.trip_files:
+        for row in data["hmtrip"]["trip"]: row.update(archived=False, notes=[], gaps=[])
+    if args.trip_lifecycle:
+        for row in data["hmtrip"]["trip"]: row.update(archived=False, notes=[], gaps=[])
+    if args.prepared_edit:
+        data["hmtrip"]["record"][2].update(place="Invented stop", address="Invented lane", remark="Carried remark")
+    if args.trip_actions:
+        data["hmtrip"]["trip"][2].update(archived=False, gaps=["hm://hmtrip/gap/g3"], notes=[])
+    if args.trip_refresh:
+        data["hmtrip"]["note"] = [dict(id="n3", body="Invented original note", trip="hm://hmtrip/trip/t3")]
+        data["hmtrip"]["trip"][2]["notes"] = ["hm://hmtrip/note/n3"]
+    if args.trip_notes:
+        data["hmtrip"]["note"] = [dict(id="n3", body="Invented retained note", trip="hm://hmtrip/trip/t3"), dict(id="n4", body="Invented removable note", trip="hm://hmtrip/trip/t3")]
+        data["hmtrip"]["trip"][2]["notes"] = ["hm://hmtrip/note/n3", "hm://hmtrip/note/n4"]
+    if args.record_actions:
+        data["hmtrip"]["record"][2].update(place="Invented stop", address="Invented lane", remark="Carried remark", notes=[], trip="hm://hmtrip/trip/t3")
+        data["hmtrip"]["record"].append(dict(id="rd", title="Invented removable booking", day="2027-05-04", type="wish", place="Temporary stop", trip="hm://hmtrip/trip/t3"))
+        data["hmtrip"]["trip"][2]["itinerary"].append("hm://hmtrip/record/rd")
+    if args.gap_remedies: data["hmtrip"]["trip"][2]["gaps"].append("hm://hmtrip/gap/g4")
+    if args.passes: data["hmtrip"]["trip"][2]["pass_cards"] = ["hm://hmtrip/pass/" + kind for kind in ["qr", "aztec", "pdf417"]]
+    if args.world_map:
+        person["fields"].append(field("at", "geo", role="geo"))
+        person["layouts"] = ["list", "map"]
+    for number in range(1, 2111 if args.world_map else 61):
+        data["hmtree"]["person"].append({"id": str(number), "name": "Person %03d" % number, "description": "Never opened person detail", "tree": "hm://hmtree/tree/" + ("a" if number <= 30 else "b")})
+    if args.world_map:
+        for row in data["hmtree"]["person"]: row["at"] = {"lat": 52.5, "lon": 13.4} if row["id"] == "2110" else {"lat": 0, "lon": 0}
+    if args.tree_actions:
+        data["hmtree"]["person"][56].update(partners=["hm://hmtree/person/60"] if args.tree_detach else [], telegram="", phone="Invented unchanged phone")
+        if args.tree_detach: data["hmtree"]["person"][59]["partners"] = ["hm://hmtree/person/57"]
+    if args.tree_create:
+        data["hmtree"]["person"][56].update(given="Original", surname="Anchor", sex="M", birth="1871", death="", note="", children=[])
+    if args.tree_management:
+        for row in data["hmtree"]["person"]: row.pop("tree", None)
+        for row in data["hmtree"]["tree"]: row.update(people=30, role="owner", archived=False, open_to_linking=False)
+        state["unsupportedFilterReads"] = []
+    bob_data = copy.deepcopy(data)
+    for kinds in bob_data.values():
+        for rows in kinds.values():
+            for row in rows:
+                for key in ["name", "title", "description"]:
+                    if key in row: row[key] = "Bob " + row[key]
+
+    for app, kinds in data.items():
+        for number, (kind, row) in enumerate(((kind, row) for kind, rows in kinds.items() for row in rows), 1):
+            revisions[(app, kind, row["id"])] = number
+
+    if args.record_actions: revisions[("hmtrip", "record", "rd")] = 62
+
+    def configure(mock):
+        contracts = {}
+        for app in data:
+            contract = dict(mock.DEMO_CONTRACT, app=app, name="HMTrip" if app == "hmtrip" else "HMTree", base_path="/" + app, contract="2.0",
+                            sync={"url": "api/sync", "kinds": list(data[app])}, entities=list(data[app]), views="api/views")
+            contract.pop("ingest", None)
+            if file_story:
+                contract["sync"]["stage"] = "api/stage"
+            contracts[app] = contract
+        old_get = mock.H.do_GET
+
+        def disconnect(handler):
+            handler.close_connection = True
+            try: handler.connection.shutdown(socket.SHUT_RDWR)
+            except OSError: pass
+            handler.connection.close()
+
+        def get(handler):
+            path = urlsplit(handler.path).path; query = parse_qs(urlsplit(handler.path).query)
+            if path.startswith("/__carried/"):
+                if path.endswith("baseline"):
+                    if not args.upgrade_from: return handler.send(400, {"error": "No baseline requested"})
+                    with install_lock:
+                        subprocess.run(["xcrun", "simctl", "install", DEVICE, str(initial_app)], check=True, capture_output=True)
+                        before = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+                        state["baselineVersion"] = version(before)
+                if path.endswith("capture"):
+                    subprocess.run(["xcrun", "simctl", "io", DEVICE, "screenshot", str(out / "confirmation.png")], check=True, capture_output=True)
+                if path.endswith("map-capture"):
+                    subprocess.run(["xcrun", "simctl", "io", DEVICE, "screenshot", str(out / "map.png")], check=True, capture_output=True)
+                if path.endswith("upgrade"):
+                    if not args.upgrade_from: return handler.send(400, {"error": "Unexpected upgrade"})
+                    with install_lock:
+                        if not state.get("upgraded"):
+                            before = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+                            state["upgradeFrom"] = version(before)
+                            subprocess.run(["xcrun", "simctl", "install", DEVICE, str(app_bundle)], check=True, capture_output=True)
+                            installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+                            state["upgraded"] = version(installed) == version(app_bundle)
+                if args.trip_refresh and path.endswith(("remote-one", "remote-two")):
+                    phase = path.rsplit("-", 1)[1]; rev = 63 if phase == "one" else 66
+                    data["hmtrip"]["record"][2]["title"] = "Remote booking " + phase
+                    data["hmtrip"]["note"][0]["body"] = "Remote note " + phase
+                    revisions[("hmtrip", "record", "r3")] = rev
+                    revisions[("hmtrip", "note", "n3")] = rev + 1
+                    state["externalRefreshes"] = state.get("externalRefreshes", 0) + 1
+                if path.endswith("offline"): state["offline"] = True
+                if path.endswith("booking-start"): state["bookingWindowStart"] = datetime.now(timezone.utc).isoformat()
+                if path.endswith("booking-end"): state["bookingWindowEnd"] = datetime.now(timezone.utc).isoformat()
+                if path.endswith("online"): state["offline"] = False
+                if path.endswith("refuse"): state["refuse"] = True
+                if path.endswith("grant"): state["refuse"] = False
+                if path.endswith("metadata-fail"): state["metadataFail"] = True
+                if path.endswith("checkpoint-retry"): state["recoveryReadBoundary"] = len(reads)
+                if path.endswith("metadata-grant"): state["metadataFail"] = False
+                if path.endswith("drop-once"): state["dropOnce"] = True
+                return handler.send(200, state)
+            if state["offline"]:
+                if args.tree_management and path == "/hmtree/api/hm/people" and query.get("tree"):
+                    state["unsupportedFilterReads"].append(query)
+                    return disconnect(handler)
+                if "/api/items/" in path or "/api/hm/" in path or "/files/" in path or "/api/stage/" in path or path.endswith("/api/trees"): state["offlineBusinessReads"] += 1
+                return disconnect(handler)
+            if args.browser and path == "/_hmc/version":
+                return handler.send(200, {"app_signin": True, "passkey_rp_id": "example.invalid"})
+            if args.browser and path == "/_hmc/app/signin":
+                if query.get("redirect_uri") != ["hmobile://signin"] or query.get("code_challenge_method") != ["S256"] or not query.get("state") or not query.get("code_challenge"):
+                    return handler.send(400, {"error": "Invalid synthetic browser request"})
+                code = secrets.token_urlsafe(24); codes[code] = query["code_challenge"][0]
+                return handler.send(302, b"", headers=[("Location", "hmobile://signin?" + urlencode({"code": code, "state": query["state"][0]}))])
+            if path == "/_hmc/api/apps":
+                who = handler.identity()
+                if not who: return handler.send(401, {"error": "unauthenticated"})
+                user = who["sub"]
+                return handler.send(200, {"apps": [{"app": app, "name": contracts[app]["name"], "version": "0.00.1", "base_path": "/" + app, "health": "ok"} for app in data],
+                    "me": {"handle": user, "display": "Invented " + user.title(), "is_admin": user == "alice"}})
+            parts = path.strip("/").split("/", 1)
+            if len(parts) == 2 and parts[0] in data:
+                app, rel = parts
+                who = handler.identity()
+                if not who: return handler.send(401, {"error": "unauthenticated"})
+                user = who["sub"]
+                account_data = bob_data if args.accounts and user == "bob" else data
+                reads.append({"app": app, "path": rel, "query": query, "user": user})
+                if b'href="network-only.png"' in files["files/map.svg"]:
+                    remote = ('href="http://127.0.0.1:' + str(handler.server.server_port) + '/hmtrip/files/network-only.png"').encode()
+                    files["files/map.svg"] = files["files/map.svg"].replace(b'href="network-only.png"', remote)
+                if rel == ".well-known/hm-app.json":
+                    if app == "hmtrip" and state["metadataFail"]:
+                        state["metadataFailures"] += 1
+                        if args.home_recovery: return disconnect(handler)
+                        return handler.send(503, {"error": "Invented HMTrip metadata failure"})
+                    if app == "hmtrip" and state["dropOnce"]:
+                        # One dropped connection, as a socket dead after sleep: the silent retry
+                        # on a fresh connection must absorb it without a tile mark (hmobile#252).
+                        state["dropOnce"] = False; state["dropped"] += 1
+                        return disconnect(handler)
+                    if app == "hmtree" and state["refuse"]:
+                        state["refusals"] += 1
+                        return handler.send(403, {"error": "Invented access refusal"})
+                    return handler.send(200, contracts[app])
+                if rel == "api/views": return handler.send(200, views[app])
+                if rel in files:
+                    if rel == picked_path: state["pickedDownloads"] += 1
+                    return handler.send(200, files[rel], file_mimes[rel])
+                if file_story and rel.startswith("api/stage/"):
+                    value = stages.get(rel.rsplit("/", 1)[1])
+                    return handler.send(200, value) if value else handler.send(404, {"error": "No stage"})
+                if rel == "api/sync":
+                    if app == "hmtree" and state["metadataFail"]: state["otherAppSyncsAfterFailure"] += 1
+                    if app == "hmtrip" and state["dropped"]: state["syncsAfterDrop"] += 1
+                    changes = []
+                    for kind, rows in account_data[app].items():
+                        for row in rows:
+                            change = {"uri": "hm://" + app + "/" + kind + "/" + row["id"], "rev": revisions.get((app, kind, row["id"]), len(changes) + 1), "item": row, "resources": []}
+                            if kind == "trip": change["resources"] = [dict(path=path, sha256=hashlib.sha256(blob).hexdigest(), bytes=len(blob), mime=file_mimes[path], optional=False) for path, blob in files.items() if path in ["files/kit.pdf", "files/map.svg", "files/calendar.ics"]]
+                            if args.files and kind == "person":
+                                for file in row.get("media", []):
+                                    blob = files[file["path"]]
+                                    change["resources"].append(dict(path=file["path"], sha256=hashlib.sha256(blob).hexdigest(), bytes=len(blob), mime=file["mime"], optional=False))
+                            if args.trip_files and kind == "document":
+                                file = row["file"]; blob = files[file["path"]]
+                                change["resources"].append(dict(path=file["path"], sha256=hashlib.sha256(blob).hexdigest(), bytes=len(blob), mime=file["mime"], optional=False))
+                            if args.passes and kind == "pass":
+                                for path in [row["symbol"], row["original"]["path"]]:
+                                    blob = files[path]
+                                    change["resources"].append(dict(path=path, sha256=hashlib.sha256(blob).hexdigest(), bytes=len(blob), mime=file_mimes[path], optional=False))
+                            changes.append(change)
+                    changes += [change for (owner, _), change in tombstones.items() if owner == app]
+                    revision = max([len(changes)] + [c["rev"] for c in changes])
+                    # An opaque continuation carries the delta boundary. AppClient
+                    # correctly sends only after on later pages, not since again.
+                    cursor = query.get("after", ["0"])[0]
+                    since = query.get("since", [None])[0]
+                    if cursor.startswith("delta:"):
+                        _, since, cursor = cursor.split(":")
+                    if args.trip_actions and app == "hmtrip" and since is not None and int(since) >= (65 if args.trip_notes else 68 if args.record_actions else 68 if args.gap_remedies else 64 if args.timed_booking else 67 if args.trip_revision_conflict else 66):
+                        state["finalSnapshotAcknowledged"] = True
+                    if args.trip_ai_files and app == "hmtrip" and since is not None and int(since) >= 70:
+                        state["fileDeletionAcknowledged"] = True
+                    if args.trip_lifecycle and app == "hmtrip" and since is not None:
+                        if int(since) >= 78: state["finalSnapshotAcknowledged"] = True
+                        if int(since) >= 84: state["categorySnapshotAcknowledged"] = True
+                    if args.tree_management and app == "hmtree" and since is not None and int(since) >= 68:
+                        state["finalSnapshotAcknowledged"] = True
+                    if args.person_create and app == "hmtree" and since is not None and int(since) >= 64:
+                        state["finalSnapshotAcknowledged"] = True
+                    if args.tree_actions and app == "hmtree" and since is not None and int(since) >= 65:
+                        state["finalSnapshotAcknowledged"] = True
+                    if since is not None:
+                        changes = [c for c in changes if c["rev"] > int(since)]; delta[app] += 1
+                        if delta[app] >= 2 and app not in state["complete"]: state["complete"].append(app)
+                        key = (user, app); account_delta[key] = account_delta.get(key, 0) + 1
+                        if account_delta[key] >= 2:
+                            completed = account_complete.setdefault(user, [])
+                            if app not in completed: completed.append(app)
+                        state["accountComplete"] = account_complete
+                    offset = int(cursor); size = 64 if args.world_map else 2; page = changes[offset:offset + size]
+                    next_cursor = ("delta:" + since + ":" if since is not None else "") + str(offset + size) if offset + size < len(changes) else None
+                    return handler.send(200, {"as_of": revision, "scope": "invented-" + user + "-" + app, "next": next_cursor, "changes": page})
+                return handler.send(404, {"error": "All native item reads must use the full snapshot"})
+            return old_get(handler)
+
+        mock.H.do_GET = get
+        for method in ["POST", "PUT", "PATCH", "DELETE"]:
+            original = getattr(mock.H, "do_" + method, None)
+            if original is None: continue
+            def mutate(handler, original=original):
+                if args.trip_lifecycle and handler.command == "POST" and re.fullmatch(r"/hmtrip/api/hm/records/native-(transport|lodging|activity|wish|docref)/proposal", handler.path):
+                    state["proposalAttempts"] += 1
+                    if state["offline"]: return disconnect(handler)
+                    return handler.send(503, {"error": "Invented model unavailable"})
+                if args.prepared_edit and handler.path == "/hmtrip/api/hm/records/r3/proposal":
+                    state["proposalAttempts"] += 1
+                    if state["offline"]: return disconnect(handler)
+                    return handler.send(503, {"error": "Invented model unavailable"})
+                if state["offline"]: return disconnect(handler)
+                if args.browser and handler.path == "/_hmc/api/login/code":
+                    body = handler.body()
+                    challenge = codes.pop(body.get("code"), None)
+                    actual = base64.urlsafe_b64encode(hashlib.sha256(body.get("code_verifier", "").encode()).digest()).decode().rstrip("=")
+                    if challenge is None or actual != challenge or body.get("redirect_uri") != "hmobile://signin":
+                        return handler.send(400, {"error": "Invalid synthetic PKCE"})
+                    state["authExchanges"] += 1
+                    pair, _ = handler.issue("alice"); return handler.send(200, pair)
+                if handler.path.startswith(("/hmtrip/", "/hmtree/")):
+                    who = handler.identity()
+                    if not who: return handler.send(401, {"error": "unauthenticated"})
+                    raw = handler.rfile.read(int(handler.headers.get("Content-Length", "0")))
+                    if file_story and "/api/stage/" in handler.path:
+                        stage_id = handler.path.rsplit("/", 1)[1]
+                        if handler.command == "DELETE":
+                            if stages.get(stage_id, {}).get("attached"): return handler.send(409, {"error": "Attached", "stage": stage_id})
+                            stages.pop(stage_id, None); return handler.send(204, b"")
+                        if handler.command != "PUT": return handler.send(400, {"error": "Unexpected stage method"})
+                        message = BytesParser(policy=email.policy.default).parsebytes(("Content-Type: " + handler.headers.get("Content-Type", "") + "\r\nMIME-Version: 1.0\r\n\r\n").encode() + raw)
+                        parts = {p.get_param("name", header="Content-Disposition"): p for p in message.iter_parts()}
+                        blob = parts["file"].get_payload(decode=True); sha = hashlib.sha256(blob).hexdigest()
+                        if parts["sha256"].get_payload(decode=True).decode() != sha or blob != picked_bytes:
+                            return handler.send(400, {"error": "Unexpected provider bytes"})
+                        state["stageAttempts"].append({"id": stage_id, "sha256": sha})
+                        held = stages.get(stage_id)
+                        if held and held["sha256"] != sha: return handler.send(409, {"error": "Other bytes", "stage": held})
+                        if not held:
+                            stages[stage_id] = {"id": stage_id, "sha256": sha, "bytes": len(blob), "mime": picked_mime,
+                                "name": picked_name, "expires": "2027-11-08T00:00:00Z", "attached": None}
+                        if not state["lostStageReplies"]:
+                            state["lostStageReplies"] += 1; return disconnect(handler)
+                        return handler.send(200 if held else 201, stages[stage_id])
+                    body = json.loads(raw or b"{}")
+                    op = handler.headers.get("Idempotency-Key")
+                    writes.append({"path": handler.path, "form": body, "opID": op, "base": handler.headers.get("If-Match"), "user": who["sub"]})
+                    if args.trip_notes:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in accepted:
+                            prior, answer = accepted[op]
+                            if prior != key: return handler.send(409, {"error": "Note replay changed"})
+                            state["replays"] += 1
+                            return handler.send(200, answer, headers=[("ETag", '"63"')])
+                        if not op: return handler.send(400, {"error": "Note UUID required"})
+                        if handler.command == "PATCH" and handler.path == "/hmtrip/api/hm/notes/n3" and body == {"body": "Edited carried note"} and handler.headers.get("If-Match") == '"7"':
+                            row = data["hmtrip"]["note"][0]; row.update(body); revisions[("hmtrip", "note", "n3")] = 63
+                            accepted[op] = (key, dict(row)); state["businessWrites"] += 1; state["lostReplies"] += 1
+                            return disconnect(handler)
+                        if handler.command == "DELETE" and handler.path == "/hmtrip/api/hm/notes/n4" and body == {} and handler.headers.get("If-Match") == '"8"':
+                            data["hmtrip"]["note"] = [r for r in data["hmtrip"]["note"] if r["id"] != "n4"]
+                            tombstones[("hmtrip", "n4")] = {"uri": "hm://hmtrip/note/n4", "rev": 64, "deleted": True}
+                            data["hmtrip"]["trip"][2]["notes"] = ["hm://hmtrip/note/n3"]; revisions[("hmtrip", "trip", "t3")] = 65
+                            state["businessWrites"] += 1
+                            return handler.send(204, b"", headers=[("ETag", '"64"')])
+                        return handler.send(400, {"error": "Unexpected note management write"})
+                    if args.trip_lifecycle:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in accepted:
+                            prior, status, answer, rev, uri = accepted[op]
+                            if prior != key: return handler.send(409, {"error": "Trip lifecycle replay changed"})
+                            state["replays"] += 1
+                            return handler.send(status, answer, headers=[("ETag", '"' + str(rev) + '"'), ("Location", uri)])
+                        if not op or (handler.command == "POST" and handler.headers.get("If-Match") is not None): return handler.send(400, {"error": "Unexpected trip identity or base"})
+                        status, uri = 200, "hm://hmtrip/trip/native-trip"
+                        edit_match = re.fullmatch(r"/hmtrip/api/hm/records/native-(transport|lodging|activity|wish|docref)/(transport|lodging|activity|wish|docref)", handler.path)
+                        if handler.command == "PATCH" and edit_match:
+                            category = edit_match[1]
+                            fields = {"transport": ("luggage", "Edited luggage"), "lodging": ("wifi", "Edited wifi"), "activity": ("price", "Edited price"), "wish": ("place", "Edited wish"), "docref": ("doc_valid_until", "Invented validity")}
+                            i = list(fields).index(category); name, value = fields[category]
+                            if edit_match[2] != category or body != {name: value} or handler.headers.get("If-Match") != '"' + str(65 + i * 2) + '"': return handler.send(400, {"error": "Unexpected category editor, sparse body or base"})
+                            row = next(r for r in data["hmtrip"]["record"] if r["id"] == "native-" + category)
+                            row.update(body); rev, uri = 80 + i, "hm://hmtrip/record/" + row["id"]
+                            revisions[("hmtrip", "record", row["id"])] = rev
+                            answer = copy.deepcopy(row); accepted[op] = (key, 200, answer, rev, uri); state["businessWrites"] += 1
+                            return handler.send(200, answer, headers=[("ETag", '"' + str(rev) + '"')])
+                        if handler.command == "POST" and handler.path == "/hmtrip/api/hm/trips" and body == {"name": "Native carried trip"}:
+                            row = dict(id="native-trip", name=body["name"], archived=False, itinerary=[], notes=[], gaps=[])
+                            data["hmtrip"]["trip"].append(row); rev, status = 63, 201
+                        else:
+                            row = next((r for r in data["hmtrip"]["trip"] if r["id"] == "native-trip"), None)
+                            if not row: return handler.send(400, {"error": "Dependent command preceded its trip"})
+                            if handler.command == "POST" and handler.path == "/hmtrip/api/hm/trips/native-trip/notes" and body == {"body": "Native dependent note"}:
+                                n = dict(id="native-note", body=body["body"], trip=uri, added="2027-05-03T09:00:00Z")
+                                data["hmtrip"]["note"].append(n); row["notes"].append("hm://hmtrip/note/native-note")
+                                rev, uri = 64, "hm://hmtrip/note/native-note"; revisions[("hmtrip", "note", n["id"])] = rev
+                            elif handler.command == "POST" and handler.path.startswith("/hmtrip/api/hm/trips/native-trip/records/"):
+                                category = handler.path.rsplit("/", 1)[1]
+                                forms = {"transport": {"mode": "train", "from": "Native origin", "to": "Native destination"}, "lodging": {"place": "Native stay", "access_code": "Invented code"}, "activity": {"place": "Native activity", "phone": "Invented phone"}, "wish": {"place": "Native wish", "remark": "Invented wish"}, "docref": {"doc_kind": "Invented permit", "doc_number": "Synthetic document", "doc_holder": "Invented traveller"}}
+                                if category not in forms or body != forms[category]: return handler.send(400, {"error": "Unexpected category form"})
+                                r = dict(body, id="native-" + category, title="Native " + category, type=category, trip=uri)
+                                if any(old["id"] == r["id"] for old in data["hmtrip"]["record"]): return handler.send(409, {"error": "Duplicate category effect"})
+                                data["hmtrip"]["record"].append(r); row["itinerary"].append("hm://hmtrip/record/" + r["id"])
+                                rev = 65 + list(forms).index(category) * 2
+                                revisions[("hmtrip", "record", r["id"])] = rev; rev += 1; uri = "hm://hmtrip/record/" + r["id"]
+                            elif handler.command == "POST" and handler.path == "/hmtrip/api/hm/trips/native-trip/ai" and body == {"text": "Invented journey request"}:
+                                n = dict(id="native-ai-note", body=body["text"], trip=uri, added="2027-05-03T09:00:00Z")
+                                data["hmtrip"]["note"].append(n); row["notes"].append("hm://hmtrip/note/native-ai-note")
+                                rev, uri = 77, "hm://hmtrip/note/native-ai-note"; revisions[("hmtrip", "note", n["id"])] = rev; rev += 1
+                            else: return handler.send(400, {"error": "Unexpected dependent trip command"})
+                        revisions[("hmtrip", "trip", row["id"])] = rev
+                        answer = copy.deepcopy(row)
+                        answer_rev = rev - 1 if "/records/" in handler.path or handler.path.endswith("/ai") else rev
+                        accepted[op] = (key, status, answer, answer_rev, uri); state["businessWrites"] += 1
+                        if rev == 63:
+                            state["lostReplies"] += 1; return disconnect(handler)
+                        return handler.send(status, answer, headers=[("ETag", '"' + str(answer_rev) + '"'), ("Location", uri)])
+                    if args.tree_management:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in accepted:
+                            prior, status, answer, rev, uri = accepted[op]
+                            if prior != key: return handler.send(409, {"error": "Tree replay changed"})
+                            state["replays"] += 1
+                            return handler.send(status, answer, headers=[("ETag", '"' + str(rev) + '"'), ("Location", uri)])
+                        if not op: return handler.send(400, {"error": "Tree operation UUID required"})
+                        status, uri = 200, "hm://hmtree/tree/managed-tree"
+                        # In the order they arrive: a revision below one already read is never read again.
+                        rev = max([62, *revisions.values()]) + 1; lost = person = False
+                        if handler.command == "POST" and handler.path == "/hmtree/api/hm/manage/trees" and body == {"name": "Native managed tree"} and handler.headers.get("If-Match") is None:
+                            row = dict(id="managed-tree", name=body["name"], people=0, role="owner", archived=False, open_to_linking=False)
+                            data["hmtree"]["tree"].append(row); status, lost = 201, True
+                        elif handler.command == "PATCH" and handler.path == "/hmtree/api/hm/manage/trees/managed-tree" and body == {"name": "Renamed managed tree", "open_to_linking": True} and handler.headers.get("If-Match") == json.dumps(str(revisions.get(("hmtree", "tree", "managed-tree")))):
+                            row = next(r for r in data["hmtree"]["tree"] if r["id"] == "managed-tree")
+                            row.update(body)
+                        elif handler.command == "POST" and handler.path in ["/hmtree/api/hm/manage/trees/managed-tree/archive", "/hmtree/api/hm/manage/trees/managed-tree/unarchive"] and body == {} and handler.headers.get("If-Match") is None:
+                            row = next(r for r in data["hmtree"]["tree"] if r["id"] == "managed-tree")
+                            row["archived"] = handler.path.endswith("/archive")
+                        elif handler.command == "POST" and handler.path == "/hmtree/api/hm/trees" and body == {"name": "Native choice tree"} and handler.headers.get("If-Match") is None:
+                            row = dict(id="choice-tree", name=body["name"], people=0, role="owner", archived=False, open_to_linking=False)
+                            data["hmtree"]["tree"].append(row); status, uri = 201, "hm://hmtree/tree/choice-tree"
+                        elif handler.command == "POST" and handler.path == "/hmtree/api/hm/people?tree=choice-tree" and body == {"given": "Carried", "surname": "Individual", "sex": "F", "birth": "03.1871"} and handler.headers.get("If-Match") is None and any(r["id"] == "choice-tree" for r in data["hmtree"]["tree"]):
+                            row = dict(body, id="native-person", name="Server supplied individual", death="", note="")
+                            data["hmtree"]["person"].append(row); status, person, uri = 201, True, "hm://hmtree/person/native-person"
+                        else: return handler.send(400, {"error": "Unexpected public tree command, query, form or revision"})
+                        kind = "person" if person else "tree"
+                        revisions[("hmtree", kind, row["id"])] = rev
+                        answer = {"id": row["id"], "title": row["name"]} if uri.endswith("/choice-tree") else copy.deepcopy(row)
+                        accepted[op] = (key, status, answer, rev, uri); state["businessWrites"] += 1
+                        if lost:
+                            state["lostReplies"] += 1; return disconnect(handler)
+                        return handler.send(status, answer, headers=[("ETag", '"' + str(rev) + '"'), ("Location", uri)])
+                    if args.person_create:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in accepted:
+                            prior, answer, rev = accepted[op]
+                            if prior != key: return handler.send(409, {"error": "Person replay changed"})
+                            state["replays"] += 1
+                            return handler.send(200, answer, headers=[("ETag", '"' + str(rev) + '"'), ("Location", "hm://hmtree/person/native-person")])
+                        if not op: return handler.send(400, {"error": "Person action UUID required"})
+                        if handler.command == "POST" and handler.path == "/hmtree/api/hm/people" and body == {"given": "Carried", "surname": "Individual", "sex": "F", "birth": "03.1871"} and handler.headers.get("If-Match") is None:
+                            row = dict(body, id="native-person", name="Server supplied individual", description="Invented created person", death="", note="")
+                            data["hmtree"]["person"].append(row); rev = 63
+                        elif handler.command == "PATCH" and handler.path == "/hmtree/api/hm/people/native-person" and body == {"note": "Edited before reconnect"} and handler.headers.get("If-Match") == '"63"':
+                            row = next(r for r in data["hmtree"]["person"] if r["id"] == "native-person")
+                            row.update(body); rev = 64
+                        else: return handler.send(400, {"error": "Unexpected standalone person create or dependent edit"})
+                        revisions[("hmtree", "person", "native-person")] = rev
+                        answer = copy.deepcopy(row); accepted[op] = (key, answer, rev); state["businessWrites"] += 1
+                        if handler.command == "POST":
+                            state["lostReplies"] += 1; return disconnect(handler)
+                        return handler.send(200, answer, headers=[("ETag", '"' + str(rev) + '"')])
+                    if args.tree_actions:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in accepted:
+                            prior, answer, rev = accepted[op]
+                            if prior != key: return handler.send(409, {"error": "Tree action replay changed"})
+                            state["replays"] += 1
+                            return handler.send(200, answer, headers=[("ETag", '"' + str(rev) + '"')])
+                        if not op: return handler.send(400, {"error": "Tree action UUID required"})
+                        row = data["hmtree"]["person"][56]
+                        if args.tree_create:
+                            if handler.command == "POST" and handler.path == "/hmtree/api/hm/people/57/child" and body == {"given": "Carried", "surname": "Relative", "sex": "F", "birth": "03.1871"} and handler.headers.get("If-Match") is None:
+                                child = dict(body, id="native-child", name="Carried Relative", description="Invented created relative", parents=["hm://hmtree/person/57"])
+                                data["hmtree"]["person"].append(child); revisions[("hmtree", "person", "native-child")] = 63
+                                row["children"] = ["hm://hmtree/person/native-child"]; rev = 64
+                            elif handler.command == "PATCH" and handler.path == "/hmtree/api/hm/people/57" and body == {"sex": "U", "birth": "Invented undated season", "note": "Invented offline note"} and handler.headers.get("If-Match") == '\"64\"':
+                                row.update(body); rev = 65
+                            else: return handler.send(400, {"error": "Unexpected relative create or person edit"})
+                            revisions[("hmtree", "person", "57")] = rev
+                            answer = copy.deepcopy(row); accepted[op] = (key, answer, rev); state["businessWrites"] += 1
+                            if handler.command == "POST":
+                                state["lostReplies"] += 1; return disconnect(handler)
+                            return handler.send(200, answer, headers=[("ETag", '\"' + str(rev) + '\"')])
+                        command_path = "/hmtree/api/hm/people/57/" + ("detach" if args.tree_detach else "attach/spouse")
+                        command_form = {"rel": "spouse", "person": "60"} if args.tree_detach else {"person": "60"}
+                        if handler.command == "POST" and handler.path == command_path and body == command_form and handler.headers.get("If-Match") is None:
+                            row["partners"] = [] if args.tree_detach else ["hm://hmtree/person/60"]
+                            spouse = data["hmtree"]["person"][59]; spouse["partners"] = [] if args.tree_detach else ["hm://hmtree/person/57"]
+                            revisions[("hmtree", "person", "60")] = 63; rev = 64
+                        elif handler.command == "PUT" and handler.path == "/hmtree/api/hm/people/57/links" and body == {"telegram": "invented-offline-contact"} and handler.headers.get("If-Match") == '"64"':
+                            row.update(body); rev = 65
+                        else: return handler.send(400, {"error": "Unexpected tree action write"})
+                        revisions[("hmtree", "person", "57")] = rev
+                        answer = copy.deepcopy(row); accepted[op] = (key, answer, rev); state["businessWrites"] += 1
+                        if handler.command == "POST":
+                            state["lostReplies"] += 1; return disconnect(handler)
+                        return handler.send(200, answer, headers=[("ETag", '"' + str(rev) + '"')])
+                    if args.record_actions:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in accepted:
+                            prior, status, answer, rev, location = accepted[op]
+                            if prior != key: return handler.send(409, {"error": "Record replay changed"})
+                            state["replays"] += 1
+                            return handler.send(status, answer, headers=[("ETag", '"' + str(rev) + '"')] + ([("Location", location)] if location else []))
+                        if not op: return handler.send(400, {"error": "Record UUID required"})
+                        row = data["hmtrip"]["record"][2]; status = 200; location = None
+                        if handler.command == "POST" and handler.path == "/hmtrip/api/hm/records/r3/notes" and body == {"body": "Invented booking note"} and handler.headers.get("If-Match") is None:
+                            note = dict(id="record-note", body=body["body"], trip="hm://hmtrip/trip/t3", record="hm://hmtrip/record/r3", added="2027-05-03T09:00:00Z")
+                            data["hmtrip"]["note"].append(note); row["notes"].append("hm://hmtrip/note/record-note")
+                            revisions[("hmtrip", "note", "record-note")] = 63
+                            rev = 63; revisions[("hmtrip", "record", "r3")] = 64
+                            location = "hm://hmtrip/note/record-note"
+                        elif handler.command == "PATCH" and handler.path == "/hmtrip/api/hm/records/r3/wish" and body == {"place": "Edited carried stop"} and state["replays"] == 1:
+                            if handler.headers.get("If-Match") == '"6"' and not state["revisionConflicts"]:
+                                answer = {"error": "Note changed booking references", "rev": 64, "current": copy.deepcopy(row)}
+                                accepted[op] = (key, 412, answer, 64, None); state["revisionConflicts"] += 1
+                                return handler.send(412, answer)
+                            if handler.headers.get("If-Match") != '"64"' or state["revisionConflicts"] != 1:
+                                return handler.send(400, {"error": "Incorrect dependent record revision"})
+                            row.update(body); rev = 68; revisions[("hmtrip", "record", "r3")] = rev  # after the delete (67): a sync since 67 must carry it
+                        elif handler.command == "DELETE" and handler.path == "/hmtrip/api/hm/records/rd" and body == {} and handler.headers.get("If-Match") == '"62"':
+                            data["hmtrip"]["record"] = [r for r in data["hmtrip"]["record"] if r["id"] != "rd"]
+                            trip = data["hmtrip"]["trip"][2]; trip["itinerary"].remove("hm://hmtrip/record/rd")
+                            revisions[("hmtrip", "trip", "t3")] = 66; rev = 67
+                            tombstones[("hmtrip", "rd")] = {"uri": "hm://hmtrip/record/rd", "rev": rev, "deleted": True}
+                            row = b""; status = 204
+                        else: return handler.send(400, {"error": "Unexpected record action"})
+                        answer = copy.deepcopy(row); accepted[op] = (key, status, answer, rev, location); state["businessWrites"] += 1
+                        if handler.command == "POST": state["lostReplies"] += 1; return disconnect(handler)
+                        return handler.send(status, answer, headers=[("ETag", '"' + str(rev) + '"')] + ([("Location", location)] if location else []))
+                    if args.gap_remedies:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in accepted:
+                            prior, answer, rev, location = accepted[op]
+                            if prior != key: return handler.send(409, {"error": "Gap replay changed"})
+                            state["replays"] += 1
+                            return handler.send(200, answer, headers=[("ETag", '"' + str(rev) + '"'), ("Location", location)])
+                        if not op or handler.command != "POST" or handler.headers.get("If-Match") is not None:
+                            return handler.send(400, {"error": "Gap command UUID/method/base"})
+                        if handler.path == "/hmtrip/api/hm/gaps/g3/connect" and body == {"mode": "walk"}:
+                            gid, rid, rev = "g3", "native-connect", 65
+                            booking = {"id": rid, "title": "Invented gap connection", "type": "transport", "mode": "walk", "day": "2027-05-03"}
+                        elif handler.path == "/hmtrip/api/hm/gaps/g4/stay" and body == {"place": "Invented night stop"}:
+                            gid, rid, rev = "g4", "native-stay", 68
+                            booking = {"id": rid, "title": "Invented gap stay", "type": "lodging", "place": "Invented night stop", "day": "2027-05-03"}
+                        else: return handler.send(400, {"error": "Unexpected gap remedy"})
+                        row = data["hmtrip"]["trip"][2]
+                        row["itinerary"].append("hm://hmtrip/record/" + rid)
+                        row["gaps"].remove("hm://hmtrip/gap/" + gid)
+                        data["hmtrip"]["record"].append(booking); revisions[("hmtrip", "record", rid)] = rev - 2
+                        revisions[("hmtrip", "trip", "t3")] = rev - 1
+                        data["hmtrip"]["gap"] = [g for g in data["hmtrip"]["gap"] if g["id"] != gid]
+                        tombstones[("hmtrip", gid)] = {"uri": "hm://hmtrip/gap/" + gid, "rev": rev, "deleted": True}
+                        answer = copy.deepcopy(row); location = "hm://hmtrip/record/" + rid
+                        accepted[op] = (key, answer, rev, location); state["businessWrites"] += 1
+                        if gid == "g3": state["lostReplies"] += 1; return disconnect(handler)
+                        return handler.send(200, answer, headers=[("ETag", '"' + str(rev) + '"'), ("Location", location)])
+                    if args.trip_actions:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in accepted:
+                            prior, status, answer, rev = accepted[op]
+                            if prior != key: return handler.send(409, {"error": "Trip action replay changed"})
+                            if status == 200: state["replays"] += 1
+                            return handler.send(status, answer, headers=[("ETag", '"' + str(rev) + '"')])
+                        if not op: return handler.send(400, {"error": "Trip action UUID required"})
+                        row = data["hmtrip"]["trip"][2]
+                        if args.timed_booking:
+                            try:
+                                starts, ends = (datetime.fromisoformat(body[k].replace("Z", "+00:00")) for k in ["starts", "ends"])
+                                window = [datetime.fromisoformat(state[k]) for k in ["bookingWindowStart", "bookingWindowEnd"]]
+                                valid_time = all(re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})", body[k]) for k in ["starts", "ends"]) and window[0].replace(microsecond=0) <= starts <= ends <= window[1]
+                            except (KeyError, TypeError, ValueError): valid_time = False
+                            expected_keys = {"mode", "from", "to", "starts", "ends"}
+                            if not (handler.command == "POST" and handler.path == "/hmtrip/api/hm/trips/t3/records/transport" and set(body) == expected_keys and body["mode"] == "train" and body["from"] == "Invented origin" and body["to"] == "Invented destination" and valid_time and handler.headers.get("If-Match") is None):
+                                return handler.send(400, {"error": "Unexpected timed booking or datetime selection"})
+                            state["selectedBookingTimes"] = {k: body[k] for k in ["starts", "ends"]}
+                            booking = dict(body, id="native-timed", title="Invented timed journey", type="transport", day=body["starts"][:10])
+                            data["hmtrip"]["record"].append(booking); revisions[("hmtrip", "record", "native-timed")] = 63
+                            row["itinerary"].append("hm://hmtrip/record/native-timed"); rev = 64
+                            revisions[("hmtrip", "trip", "t3")] = rev
+                            answer = copy.deepcopy(row); accepted[op] = (key, 200, answer, rev); state["businessWrites"] += 1
+                            state["lostReplies"] += 1; return disconnect(handler)
+                        if handler.command == "POST" and handler.path == "/hmtrip/api/hm/trips/t3/records/wish" and body == {"place": "Invented offline wish"} and handler.headers.get("If-Match") is None:
+                            record = {"id": "native-wish", "title": body["place"], "type": "wish", "place": body["place"], "address": "", "remark": ""}
+                            data["hmtrip"]["record"].append(record); row["itinerary"].append("hm://hmtrip/record/native-wish")
+                            rev = 63; revisions[("hmtrip", "record", "native-wish")] = rev
+                        elif handler.command == "POST" and handler.path == "/hmtrip/api/hm/trips/t3/notes" and body == {"body": "Invented offline note"} and handler.headers.get("If-Match") is None:
+                            note = {"id": "native-note", "body": body["body"], "trip": "hm://hmtrip/trip/t3", "added": "2027-05-03T09:00:00Z"}
+                            data["hmtrip"]["note"].append(note); row["notes"].append("hm://hmtrip/note/native-note")
+                            # In the order they arrive: a revision below one already read is never read again.
+                            rev = max([63, *revisions.values()]) + 1; revisions[("hmtrip", "note", "native-note")] = rev
+                        elif handler.command == "PATCH" and handler.path == "/hmtrip/api/hm/gaps/g3" and body == {"ignored": True} and handler.headers.get("If-Match") == '"7"':
+                            row = data["hmtrip"]["gap"][0]; row.update(body); rev = max([63, *revisions.values()]) + 1
+                            revisions[("hmtrip", "gap", "g3")] = rev
+                        elif handler.command == "PATCH" and handler.path == "/hmtrip/api/hm/trips/t3" and body == {"archived": True}:
+                            if args.trip_revision_conflict and not state["revisionConflicts"] and handler.headers.get("If-Match") == json.dumps(str(revisions[("hmtrip", "trip", "t3")])):
+                                row["name"] = "Invented trip 3 revised"; revisions[("hmtrip", "trip", "t3")] = 66
+                                answer = {"error": "Invented unrelated title change", "rev": 66, "current": copy.deepcopy(row)}
+                                accepted[op] = (key, 412, answer, 66); state["revisionConflicts"] += 1
+                                return handler.send(412, answer)
+                            expected = '"66"' if args.trip_revision_conflict else json.dumps(str(revisions[("hmtrip", "trip", "t3")]))
+                            if handler.headers.get("If-Match") != expected: return handler.send(400, {"error": "Incorrect archive revision"})
+                            row.update(body); rev = 67 if args.trip_revision_conflict else 66
+                        else: return handler.send(400, {"error": "Unexpected trip action write"})
+                        if row["id"] == "t3": revisions[("hmtrip", "trip", "t3")] = rev
+                        answer = copy.deepcopy(row); accepted[op] = (key, 200, answer, rev); state["businessWrites"] += 1
+                        if handler.path.endswith("/wish"):
+                            state["lostReplies"] += 1; return disconnect(handler)
+                        return handler.send(200, answer, headers=[("ETag", '"' + str(rev) + '"')])
+                    if args.prepared_edit:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in accepted:
+                            prior, answer = accepted[op]
+                            if prior != key: return handler.send(409, {"error": "Prepared edit replay changed"})
+                            state["replays"] += 1
+                            return handler.send(200, answer, headers=[("ETag", '\"63\"')])
+                        if handler.command != "PATCH" or handler.path != "/hmtrip/api/hm/records/r3/wish" or body != {"place": "Offline Invented stop"} or handler.headers.get("If-Match") != '\"6\"' or not op:
+                            return handler.send(400, {"error": "Unexpected prepared edit"})
+                        row = data["hmtrip"]["record"][2]; row.update(body)
+                        revisions[("hmtrip", "record", "r3")] = 63
+                        accepted[op] = (key, dict(row)); state["businessWrites"] += 1
+                        state["lostReplies"] += 1
+                        return disconnect(handler)
+                    if file_story:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in file_answers:
+                            prior, status, answer, headers = file_answers[op]
+                            if prior != key: return handler.send(409, {"error": "Replay changed wire content"})
+                            if handler.path.endswith(("/attach", "/documents", "/ai")): state["attachReplays"] += 1
+                            return handler.send(status, answer, headers=headers)
+                        if args.trip_ai_files and handler.command == "DELETE" and handler.path == "/hmtrip/api/hm/documents/native-document" and body == {} and op and handler.headers.get("If-Match") == '"66"':
+                            data["hmtrip"]["document"] = []
+                            data["hmtrip"]["trip"][2]["documents"] = []
+                            revisions[("hmtrip", "trip", "t3")] = 70
+                            tombstones[("hmtrip", "native-document")] = {"uri": "hm://hmtrip/document/native-document", "rev": 69, "deleted": True}
+                            status, answer, headers = 204, b"", [("ETag", '"69"')]
+                            file_answers[op] = (key, status, answer, headers); state["businessWrites"] += 1
+                            return handler.send(status, answer, headers=headers)
+                        if not op or handler.command != "POST" or handler.headers.get("If-Match") is not None:
+                            return handler.send(400, {"error": "Unexpected file-story identity"})
+                        if args.trip_files and ((not args.trip_ai_files and handler.path == "/hmtrip/api/hm/trips/t3/documents" and set(body) == {"files"} and len(body["files"]) == 1) or (args.trip_ai_files and handler.path == "/hmtrip/api/hm/trips/t3/ai" and set(body) == {"text", "file"} and body["text"] == "Invented file-assisted request" and isinstance(body["file"], str))):
+                            stage = stages.get(body["file"] if args.trip_ai_files else body["files"][0])
+                            if not stage or stage["attached"]: return handler.send(409, {"error": "Unavailable stage"})
+                            files[picked_path] = picked_bytes; file_mimes[picked_path] = picked_mime
+                            document = {"id": "native-document", "name": stage["name"], "trip": "hm://hmtrip/trip/t3",
+                                "file": {"path": picked_path, "name": stage["name"], "mime": picked_mime, "bytes": len(picked_bytes)}}
+                            data["hmtrip"]["document"].append(document)
+                            row = data["hmtrip"]["trip"][2]; row["documents"] = ["hm://hmtrip/document/native-document"]
+                            stage["attached"] = "hm://hmtrip/document/native-document"
+                            revisions[("hmtrip", "trip", "t3")] = 66; revisions[("hmtrip", "document", "native-document")] = 66
+                            status, answer, headers = 200, dict(row), [("ETag", '\"66\"')]
+                            if args.trip_ai_files:
+                                note = dict(id="native-file-note", body=body["text"], trip="hm://hmtrip/trip/t3", added="2027-05-03T09:00:00Z")
+                                data["hmtrip"]["note"].append(note); row["notes"] = ["hm://hmtrip/note/native-file-note"]
+                                revisions[("hmtrip", "note", note["id"])] = 67; revisions[("hmtrip", "trip", "t3")] = 68
+                                status, answer, headers = 200, dict(row), [("ETag", chr(34) + "67" + chr(34)), ("Location", "hm://hmtrip/note/native-file-note")]
+                        elif handler.path == "/hmtree/api/trees" and body == {"name": "Native carried tree"}:
+                            row = {"id": "native-tree", "name": body["name"]}; data["hmtree"]["tree"].append(row)
+                            revisions[("hmtree", "tree", row["id"])] = 63
+                            status, answer, headers = 201, {"id": row["id"], "title": row["name"]}, [("ETag", '"63"'), ("Location", "hm://hmtree/tree/native-tree")]
+                        elif handler.path == "/hmtree/api/items/person?tree=native-tree" and body == {"name": "Native file person"} and any(t["id"] == "native-tree" for t in data["hmtree"]["tree"]):
+                            row = {"id": "native-person", "name": body["name"], "description": "Created offline", "tree": "hm://hmtree/tree/native-tree"}
+                            data["hmtree"]["person"].append(row); revisions[("hmtree", "person", row["id"])] = 64
+                            status, answer, headers = 201, dict(row), [("ETag", '"64"'), ("Location", "hm://hmtree/person/native-person")]
+                        elif handler.path == "/hmtree/api/items/person/native-person/attach" and len(body.get("files", [])) == 1:
+                            stage_id = body["files"][0]; stage = stages.get(stage_id)
+                            if not stage or stage["attached"]: return handler.send(409, {"error": "Unavailable stage", "stage": stage_id})
+                            row = next(r for r in data["hmtree"]["person"] if r["id"] == "native-person")
+                            path = "files/picked.txt"; files[path] = picked_bytes; file_mimes[path] = "text/plain"
+                            row["media"] = [{"path": path, "name": stage["name"], "mime": stage["mime"], "bytes": len(picked_bytes)}]
+                            stage["attached"] = "hm://hmtree/person/native-person"; revisions[("hmtree", "person", row["id"])] = 65
+                            status, answer, headers = 200, dict(row), [("ETag", '"65"')]
+                        else: return handler.send(400, {"error": "Unexpected file-story write"})
+                        file_answers[op] = (key, status, answer, headers); state["businessWrites"] += 1
+                        if handler.path.endswith(("/attach", "/documents", "/ai")) and not state["lostAttachReplies"]:
+                            state["lostAttachReplies"] += 1; return disconnect(handler)
+                        return handler.send(status, answer, headers=headers)
+                    if args.accounts and who["sub"] != "alice":
+                        return handler.send(403, {"error": "Wrong account attempted the retained draft"})
+                    if args.recovery:
+                        key = (handler.command, handler.path, body, handler.headers.get("If-Match"))
+                        if op in accepted:
+                            stored, status, result, headers = accepted[op]
+                            if key != stored: return handler.send(409, {"error": "UUID content changed"})
+                            state["replays"] += 1
+                            return handler.send(status, result, headers=headers)
+                        if not op: return handler.send(400, {"error": "UUID required"})
+                        if handler.command == "PATCH" and handler.path == "/hmtree/api/items/person/57" and handler.headers.get("If-Match") == '"57"':
+                            if body == {"name": "Offline Person 057", "tree": "a"} and not state["rejections"]:
+                                state["rejections"] += 1
+                                answer = {"error": "Invented validation refusal"}
+                                accepted[op] = (key, 400, answer, [])
+                                return handler.send(400, answer)
+                            if body == {"name": "Corrected Person 057", "tree": "a"} and state["rejections"] and not state["deletedConflicts"]:
+                                state["deletedConflicts"] += 1
+                                data["hmtree"]["person"] = [r for r in data["hmtree"]["person"] if r["id"] != "57"]
+                                gone = {"uri": "hm://hmtree/person/57", "rev": 63, "deleted": True}
+                                tombstones[("hmtree", "57")] = gone
+                                answer = {"error": "Invented concurrent deletion", "tombstone": gone}
+                                accepted[op] = (key, 410, answer, [])
+                                return handler.send(410, answer)
+                        if handler.command == "POST" and handler.path == "/hmtree/api/items/person" and body == {"name": "Recreated Person 057", "tree": "a"} and state["deletedConflicts"] and not state["lostReplies"] and handler.headers.get("If-Match") is None:
+                            row = dict(id="native-created", **body)
+                            data["hmtree"]["person"].append(row)
+                            revisions[("hmtree", "person", row["id"])] = 64
+                            headers = [("ETag", '"64"'), ("Location", "hm://hmtree/person/native-created")]
+                            accepted[op] = (key, 201, row, headers)
+                            state["businessWrites"] += 1; state["lostReplies"] += 1
+                            return disconnect(handler)
+                        if handler.command == "DELETE" and handler.path == "/hmtree/api/items/person/native-created" and body == {} and handler.headers.get("If-Match") == '"64"' and state["replays"]:
+                            data["hmtree"]["person"] = [r for r in data["hmtree"]["person"] if r["id"] != "native-created"]
+                            tombstones[("hmtree", "native-created")] = {"uri": "hm://hmtree/person/native-created", "rev": 65, "deleted": True}
+                            accepted[op] = (key, 204, b"", [("ETag", '"65"')])
+                            state["businessWrites"] += 1
+                            return handler.send(204, b"", headers=[("ETag", '"65"')])
+                        return handler.send(400, {"error": "Unexpected recovery write"})
+                    if op in accepted: return handler.send(200, accepted[op], headers=[("ETag", '"63"')])
+                    expected_base = '"62"' if args.conflict and state["conflicts"] else '"57"'
+                    if handler.command != "PATCH" or handler.path != "/hmtree/api/items/person/57" or body != {"name": "Offline Person 057", "tree": "a"} or not op or handler.headers.get("If-Match") != expected_base:
+                        return handler.send(400, {"error": "Unexpected carried write"})
+                    row = data["hmtree"]["person"][56]
+                    if args.conflict and not state["conflicts"]:
+                        state["conflicts"] += 1
+                        row.update(name="Concurrent Person 057")
+                        revisions[("hmtree", "person", "57")] = 62
+                        return handler.send(412, {"error": "Invented concurrent change", "rev": 62, "current": dict(row)})
+                    row.update(body)
+                    revisions[("hmtree", "person", "57")] = 63
+                    accepted[op] = dict(row); state["businessWrites"] += 1
+                    return handler.send(200, row, headers=[("ETag", '"63"')])
+                return original(handler)
+            setattr(mock.H, "do_" + method, mutate)
+
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    with start(ROOT, out, "three", configure=configure) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"
+        config = helpers["expand_testroot"](plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes()), products)
+        target = list(helpers["xctestrun_targets"](config))[0]
+        target.setdefault("TestingEnvironmentVariables", {})["HM_CARRIED_PORT"] = origin.rsplit(":", 1)[1]
+        target["TestingEnvironmentVariables"]["HM_CARRIED_BROWSER"] = "1" if args.browser else "0"
+        target["TestingEnvironmentVariables"]["HM_CARRIED_CONFLICT"] = "1" if args.conflict else "0"
+        target["TestingEnvironmentVariables"]["HM_CARRIED_RECOVERY"] = "1" if args.recovery else "0"
+        target["TestingEnvironmentVariables"]["HM_CARRIED_LARGE"] = "1" if args.large else "0"
+        target["TestingEnvironmentVariables"]["HM_CARRIED_UPGRADE"] = "1" if args.upgrade_from else "0"
+        target["TestingEnvironmentVariables"]["HM_CARRIED_ACCOUNTS"] = "1" if args.accounts else "0"
+        target["TestingEnvironmentVariables"]["HM_CARRIED_FILES"] = "1" if args.files else "0"
+        target["TestingEnvironmentVariables"]["HM_CARRIED_TREE_CREATE"] = "1" if args.tree_create else "0"
+        target["TestingEnvironmentVariables"]["HM_CARRIED_TREE_DETACH"] = "1" if args.tree_detach else "0"
+        target["TestingEnvironmentVariables"]["HM_CARRIED_AI_FILES"] = "1" if args.trip_ai_files else "0"
+        target["UITargetAppPath"] = str(initial_app)
+        if args.upgrade_from:
+            target["DependentProductPaths"] = [str(initial_app) if pathlib.Path(path).name == "HMobile.app" else str(initial_app / "PlugIns/HMShare.appex") if pathlib.Path(path).name == "HMShare.appex" else path for path in target.get("DependentProductPaths", [])]
+        run = out / "carried.xctestrun"; run.write_bytes(plistlib.dumps(config))
+        for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, str(initial_app)], ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+            subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+        appearance = subprocess.check_output(["xcrun", "simctl", "ui", DEVICE, "appearance"], text=True).strip()
+        subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", args.appearance], check=True)
+        try:
+            with (out / "test.log").open("w") as log:
+                result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run), "-destination", "platform=iOS Simulator,id=" + DEVICE,
+                    "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "-only-testing:HMobilePinchUITests/CarriedChecks/" + ("testHomeCarriedFailureRecovery" if args.home_recovery else "testPublishedTripRefresh" if args.trip_refresh else "testOfflineTripNoteManagement" if args.trip_notes else "testOfflineTripLifecycle" if args.trip_lifecycle else "testOfflinePublicTreeCreation" if args.tree_management else "testOfflineRecordActions" if args.record_actions else "testOfflineGapRemedies" if args.gap_remedies else "testOfflineStandalonePerson" if args.person_create else "testOfflineTimedBooking" if args.timed_booking else "testOfflineTreeRelationshipAndLinks" if args.tree_actions else "testOfflineTripRelatedActions" if args.trip_actions else "testColdOfflineGeographicMap" if args.world_map else "testOfflinePreparedBookingEdit" if args.prepared_edit else "testColdOfflinePassCardsAndOriginals" if args.passes else "testOfflineTripDocumentImport" if args.trip_files else "testOfflineChoicePersonAndProviderFile" if args.files else "testAccountBoundaryAndRetainedOfflineDraft" if args.accounts else "testDeleteCancellation" if args.delete_check else "testUnopenedAppsColdStartTripsPeopleAndFullPDFWithoutNetwork"), "-resultBundlePath", str(out / "carried.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        finally:
+            if appearance in ["light", "dark"]: subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", appearance], check=True)
+    installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+    digest = lambda path: hashlib.sha256((path / "HMobile.debug.dylib").read_bytes()).hexdigest()
+    cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.CarriedChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text()))
+    report = {"revision": revision, "finalRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(), "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),
+              "appearance": args.appearance, "large": args.large, "conflict": args.conflict, "recovery": args.recovery, "cases": cases, "state": state, "reads": reads, "writes": writes, "serverPerson": next((r for r in data["hmtree"]["person"] if r["id"] == "57"), None), "serverCreated": next((r for r in data["hmtree"]["person"] if r["id"] == "native-created"), None), "tombstones": list(tombstones.values()), "appSHA256": digest(app_bundle), "installedAppSHA256": digest(installed), "exitCode": result.returncode}
+    report["passed"] = (not report["dirty"] and revision == report["finalRevision"] and result.returncode == 0 and len(cases) == 1 and all(v == "passed" for v in cases.values())
+        and not state["offline"] and not state["refuse"] and set(state["complete"]) == set(data) and state["authExchanges"] == int(args.browser) and not state["offlineBusinessReads"] and digest(app_bundle) == digest(installed))
+    if not any([args.home_recovery, args.trip_lifecycle, args.tree_management, args.person_create, file_story, args.tree_actions, args.trip_actions, args.world_map, args.prepared_edit, args.passes, args.accounts, args.delete_check]):
+        if (out / "map.png").exists():
+            pixels = subprocess.run(["swift", str(ROOT / "scripts/carried-map-pixels.swift"), str(out / "map.png")], text=True, capture_output=True)
+            report["mapPixels"] = json.loads(pixels.stdout) if pixels.returncode == 0 else {"passed": False}
+        else: report["mapPixels"] = {"passed": False}
+        report["passed"] &= report["mapPixels"]["passed"]
+    if args.upgrade_from:
+        report["upgrade"] = {"from": version(initial_app), "to": version(app_bundle), "installed": version(installed), "initialSHA256": digest(initial_app)}
+        report["passed"] &= state.get("upgraded") is True and state.get("baselineVersion") == state.get("upgradeFrom") == version(initial_app) and version(installed) == version(app_bundle) and digest(initial_app) != digest(app_bundle)
+    if args.home_recovery:
+        after = reads[state.get("recoveryReadBoundary", len(reads)):]
+        report["homeRecoveryReads"] = {app: sum(r["app"] == app and r["path"] == "api/sync" for r in after) for app in data}
+        report["passed"] &= (not state["metadataFail"] and state["metadataFailures"] >= 2 and state["otherAppSyncsAfterFailure"] >= 2
+            and all(report["homeRecoveryReads"].values()) and state["businessWrites"] == 0 and not writes
+            and state["dropped"] == 1 and state["syncsAfterDrop"] >= 1)
+    elif args.delete_check:
+        report["passed"] &= state["businessWrites"] == 0 and not writes
+    elif args.trip_refresh:
+        report["passed"] &= state["businessWrites"] == 0 and not writes and state.get("externalRefreshes") == 2
+    elif args.trip_notes:
+        report["serverNotes"] = data["hmtrip"]["note"]
+        report["passed"] &= (state["businessWrites"] == 2 and state["lostReplies"] == state["replays"] == 1
+            and state.get("finalSnapshotAcknowledged") is True and len(writes) == 3 and len({w["opID"] for w in writes}) == 2
+            and len(report["serverNotes"]) == 1 and report["serverNotes"][0]["body"] == "Edited carried note" and len(tombstones) == 1)
+    elif args.trip_lifecycle:
+        report["serverTrip"] = next((r for r in data["hmtrip"]["trip"] if r["id"] == "native-trip"), None)
+        report["serverNotes"] = data["hmtrip"]["note"]
+        report["serverRecords"] = [r for r in data["hmtrip"]["record"] if r["id"].startswith("native-")]
+        report["passed"] &= (state["businessWrites"] == 13 and state["lostReplies"] == state["replays"] == 1
+            and state.get("categorySnapshotAcknowledged") is True and len(writes) == 14
+            and len({w["opID"] for w in writes}) == 13 and len(data["hmtrip"]["trip"]) == 4
+            and len(report["serverTrip"]["itinerary"]) == 5 and len(report["serverNotes"]) == 2
+            and next(r for r in report["serverRecords"] if r["type"] == "wish")["remark"] == "Invented wish")
+    elif args.tree_management:
+        report["serverTrees"] = data["hmtree"]["tree"]
+        report["serverPeople"] = [r for r in data["hmtree"]["person"] if r["id"] == "native-person"]
+        report["passed"] &= (state["businessWrites"] == 6 and state["lostReplies"] == state["replays"] == 1
+            and state.get("finalSnapshotAcknowledged") is True
+            and len(writes) == 7 and len({w["opID"] for w in writes}) == 6
+            and len(report["serverTrees"]) == 4 and len(report["serverPeople"]) == 1
+            and any(r["id"] == "managed-tree" and r["name"] == "Renamed managed tree" and r["open_to_linking"] and not r["archived"] for r in report["serverTrees"])
+            and all("tree" not in r for r in data["hmtree"]["person"]))
+    elif args.person_create:
+        report["serverPeople"] = [r for r in data["hmtree"]["person"] if r["id"] == "native-person"]
+        report["passed"] &= (state["businessWrites"] == 2 and state["lostReplies"] == state["replays"] == 1
+            and state.get("finalSnapshotAcknowledged") is True
+            and len(writes) == 3 and len({w["opID"] for w in writes}) == 2
+            and len(report["serverPeople"]) == 1
+            and report["serverPeople"][0]["name"] == "Server supplied individual"
+            and report["serverPeople"][0]["given"] == "Carried"
+            and report["serverPeople"][0]["birth"] == "03.1871"
+            and report["serverPeople"][0]["note"] == "Edited before reconnect")
+    elif args.tree_actions:
+        report["treeRelationMode"] = "child" if args.tree_create else "detach" if args.tree_detach else "attach"
+        report["serverPerson"] = data["hmtree"]["person"][56]
+        report["passed"] &= (state["businessWrites"] == 2 and state["lostReplies"] == state["replays"] == 1
+            and state.get("finalSnapshotAcknowledged") is True
+            and len(writes) == 3 and len({w["opID"] for w in writes}) == 2
+            and report["serverPerson"]["name"] == "Person 057"
+            and "person" not in report["serverPerson"])
+        if args.tree_create:
+            report["serverChild"] = next((r for r in data["hmtree"]["person"] if r["id"] == "native-child"), None)
+            report["passed"] &= (report["serverPerson"]["children"] == ["hm://hmtree/person/native-child"]
+                and report["serverPerson"]["given"] == "Original" and report["serverPerson"]["surname"] == "Anchor"
+                and report["serverPerson"]["sex"] == "U" and report["serverPerson"]["birth"] == "Invented undated season"
+                and report["serverPerson"]["note"] == "Invented offline note"
+                and report["serverChild"] is not None and report["serverChild"]["parents"] == ["hm://hmtree/person/57"]
+                and report["serverChild"]["birth"] == "03.1871" and report["serverChild"]["sex"] == "F")
+        else:
+            report["serverSpouse"] = data["hmtree"]["person"][59]
+            report["passed"] &= (report["serverPerson"]["partners"] == ([] if args.tree_detach else ["hm://hmtree/person/60"])
+                and report["serverSpouse"]["partners"] == ([] if args.tree_detach else ["hm://hmtree/person/57"])
+                and report["serverPerson"]["telegram"] == "invented-offline-contact"
+                and report["serverPerson"]["phone"] == "Invented unchanged phone")
+    elif args.record_actions:
+        report["serverRecord"] = next(r for r in data["hmtrip"]["record"] if r["id"] == "r3")
+        report["serverNotes"] = data["hmtrip"]["note"]
+        report["serverRecords"] = [r for r in data["hmtrip"]["record"] if r["id"].startswith("native-")]
+        report["passed"] &= (state["businessWrites"] == 3 and state["lostReplies"] == state["replays"] == 1
+            and state.get("finalSnapshotAcknowledged") is True
+            and state["revisionConflicts"] == 1 and len(writes) == 5 and len({w["opID"] for w in writes}) == 4
+            and report["serverRecord"]["place"] == "Edited carried stop"
+            and report["serverRecord"]["address"] == "Invented lane" and report["serverRecord"]["remark"] == "Carried remark"
+            and report["serverRecord"]["notes"] == ["hm://hmtrip/note/record-note"]
+            and len(report["serverNotes"]) == 1 and report["serverNotes"][0]["record"] == "hm://hmtrip/record/r3"
+            and not any(r["id"] == "rd" for r in data["hmtrip"]["record"]) and len(tombstones) == 1)
+    elif args.gap_remedies:
+        report["serverTrip"] = data["hmtrip"]["trip"][2]
+        report["serverGapBookings"] = [r for r in data["hmtrip"]["record"] if r["id"] in ["native-connect", "native-stay"]]
+        report["passed"] &= (state["businessWrites"] == 2 and state["lostReplies"] == state["replays"] == 1
+            and state.get("finalSnapshotAcknowledged") is True and not data["hmtrip"]["gap"]
+            and len(writes) == 3 and len({w["opID"] for w in writes}) == 2
+            and len(report["serverGapBookings"]) == 2 and not report["serverTrip"]["gaps"]
+            and len(tombstones) == 2)
+    elif args.timed_booking:
+        report["serverTrip"] = data["hmtrip"]["trip"][2]
+        report["serverTimedBookings"] = [r for r in data["hmtrip"]["record"] if r["id"] == "native-timed"]
+        report["passed"] &= (state["businessWrites"] == state["lostReplies"] == state["replays"] == 1
+            and state.get("finalSnapshotAcknowledged") is True
+            and len(writes) == 2 and len({w["opID"] for w in writes}) == 1
+            and len(report["serverTimedBookings"]) == 1
+            and not any(k in report["serverTrip"] for k in ["mode", "from", "to", "starts", "ends"]))
+    elif args.trip_actions:
+        report["serverTrip"] = data["hmtrip"]["trip"][2]
+        report["serverNotes"] = data["hmtrip"]["note"]
+        report["serverRecords"] = [r for r in data["hmtrip"]["record"] if r["id"].startswith("native-")]
+        report["serverWishes"] = [r for r in data["hmtrip"]["record"] if r["id"] == "native-wish"]
+        report["serverGap"] = data["hmtrip"]["gap"][0]
+        report["passed"] &= (state["businessWrites"] == 4 and state["lostReplies"] == state["replays"] == 1
+            and state.get("finalSnapshotAcknowledged") is True
+            and state["revisionConflicts"] == int(args.trip_revision_conflict)
+            and len(writes) == 5 + int(args.trip_revision_conflict) and len({w["opID"] for w in writes}) == 4 + int(args.trip_revision_conflict)
+            and len(report["serverNotes"]) == len(report["serverWishes"]) == 1
+            and report["serverTrip"]["archived"] is True and report["serverGap"]["ignored"] is True
+            and report["serverTrip"]["name"] == ("Invented trip 3 revised" if args.trip_revision_conflict else "Invented trip 3")
+            and not any(k in report["serverTrip"] for k in ["place", "address", "remark", "body"]))
+    elif args.world_map:
+        attachments = out / "attachments"
+        subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(out / "carried.xcresult"), "--output-path", str(attachments)], check=True, stdout=subprocess.DEVNULL)
+        pixels = []
+        for test in json.loads((attachments / "manifest.json").read_text()):
+            for attachment in test["attachments"]:
+                if not attachment["suggestedHumanReadableName"].startswith("carried-world-map"): continue
+                scan = subprocess.run(["swift", str(ROOT / "scripts/carried-map-pixels.swift"), str(attachments / attachment["exportedFileName"]), "--world"], text=True, capture_output=True)
+                pixels.append(json.loads(scan.stdout) if scan.returncode == 0 else {"passed": False})
+        report["worldMapPixels"] = pixels
+        report["passed"] &= state["businessWrites"] == 0 and not writes and len(pixels) == 2 and all(pixel["passed"] for pixel in pixels)
+    elif args.prepared_edit:
+        report["serverBooking"] = data["hmtrip"]["record"][2]
+        report["passed"] &= (state["businessWrites"] == state["lostReplies"] == state["replays"] == 1
+            and state["proposalAttempts"] == 0 and len(writes) == 2 and len({w["opID"] for w in writes}) == 1
+            and report["serverBooking"]["place"] == "Offline Invented stop"
+            and report["serverBooking"]["address"] == "Invented lane" and report["serverBooking"]["remark"] == "Carried remark")
+    elif args.passes:
+        attachments = out / "attachments"
+        subprocess.run(["xcrun", "xcresulttool", "export", "attachments", "--path", str(out / "carried.xcresult"), "--output-path", str(attachments)], check=True, stdout=subprocess.DEVNULL)
+        scans = []
+        for test in json.loads((attachments / "manifest.json").read_text()):
+            for attachment in test["attachments"]:
+                name = attachment["suggestedHumanReadableName"]
+                if not name.startswith("carried-symbol-"): continue
+                kind = next(kind for kind in ["pdf417", "aztec", "qr"] if kind in name)
+                path = attachments / attachment["exportedFileName"]
+                with Image.open(path) as image: decoded = [result.text for result in zxingcpp.read_barcodes(image)]
+                scans.append({"kind": kind, "decoded": decoded, "passed": "INVENTED-CARRIED-" + kind.upper() in decoded})
+        report["scans"] = scans
+        report["blankSymbolMutation"] = args.blank_pass_symbols
+        report["passed"] &= state["businessWrites"] == 0 and not writes and len(scans) == 3 and all(scan["passed"] for scan in scans)
+    elif args.trip_files:
+        report["stages"] = stages
+        report["serverDocuments"] = data["hmtrip"]["document"]
+        if args.trip_ai_files:
+            report["serverAINotes"] = data["hmtrip"]["note"]
+            report["passed"] &= len(report["serverAINotes"]) == 1 and report["serverAINotes"][0]["body"] == "Invented file-assisted request"
+        report["passed"] &= (state["businessWrites"] == (2 if args.trip_ai_files else 1) and len(stages) == 1 and len(data["hmtrip"]["document"]) == (0 if args.trip_ai_files else 1)
+            and (not args.trip_ai_files or state.get("fileDeletionAcknowledged") is True)
+            and state["pickedDownloads"] > 0 and state["lostStageReplies"] == state["lostAttachReplies"] == state["attachReplays"] == 1
+            and len({s["id"] for s in state["stageAttempts"]}) == 1 and len({w["opID"] for w in writes}) == (2 if args.trip_ai_files else 1)
+            and all(s["attached"] == "hm://hmtrip/document/native-document" and s["sha256"] == hashlib.sha256(picked_bytes).hexdigest() for s in stages.values()))
+    elif args.files:
+        report["stages"] = stages
+        report["passed"] &= (state["businessWrites"] == 3 and len(stages) == 1 and state["lostStageReplies"] == state["lostAttachReplies"] == state["attachReplays"] == 1
+            and len({s["id"] for s in state["stageAttempts"]}) == 1 and len({w["opID"] for w in writes}) == 3
+            and all(s["attached"] == "hm://hmtree/person/native-person" and s["sha256"] == hashlib.sha256(picked_bytes).hexdigest() for s in stages.values()))
+    elif args.accounts:
+        report["accounts"] = True
+        report["passed"] &= (state["businessWrites"] == 1 and len(writes) == 1 and writes[0]["user"] == "alice"
+            and report["serverPerson"]["name"] == "Offline Person 057" and report["serverPerson"]["tree"] == "a"
+            and bob_data["hmtree"]["person"][56]["name"] == "Bob Person 057"
+            and all(set(account_complete.get(user, [])) == set(data) for user in ["alice", "bob"]))
+    elif args.recovery:
+        report["passed"] &= (state["businessWrites"] == 2 and state.get("finalSnapshotAcknowledged") is True
+            and len(writes) == 5 and len({w["opID"] for w in writes}) == 4
+            and all(state[k] == 1 for k in ["rejections", "deletedConflicts", "lostReplies", "replays"])
+            and report["serverPerson"] is None and report["serverCreated"] is None and len(tombstones) == 2)
+    else:
+        report["passed"] &= (state["refusals"] >= 1 and state["businessWrites"] == 1 and len(writes) == (2 if args.conflict else 1) and len({w["opID"] for w in writes}) == len(writes) and state["conflicts"] == int(args.conflict) and report["serverPerson"]["name"] == "Offline Person 057" and report["serverPerson"]["tree"] == "a")
+    (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(json.dumps({k: v for k, v in report.items() if k != "reads"}))
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__": raise SystemExit(main())

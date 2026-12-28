@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Report observed native case costs without treating missing evidence as zero.
+
+Read local XCTest text logs, never screenshots or app data. Output stays local.
+Latest passing observations are historical measurements, not current acceptance
+or the wall time of a combined suite. Failed attempts are counted separately.
+"""
+import argparse
+import json
+from pathlib import Path
+import re
+
+ROOT = Path(__file__).resolve().parents[1]
+CASE = re.compile(r"Test Case '-\[(?:\w+\.)?(\w+) (\w+)\]' (passed|failed) \(([0-9.]+) seconds\)")
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("logs", type=Path, nargs="+")
+    p.add_argument("--output", type=Path, required=True)
+    args = p.parse_args()
+    paths = set()
+    for source in args.logs:
+        paths.update(source.rglob("*.log") if source.is_dir() else [source])
+    observations, failures = {}, {}
+    for path in sorted(paths):
+        stamp = path.stat().st_mtime
+        for suite, case, status, seconds in CASE.findall(path.read_text(errors="replace")):
+            key = (suite, case)
+            if status == "failed":
+                failures[key] = failures.get(key, 0) + 1
+                continue
+            if stamp >= observations.get(key, {}).get("logModified", 0):
+                observations[key] = {"seconds": float(seconds), "log": str(path.resolve()),
+                                     "logModified": stamp}
+    files = []
+    for path in sorted((ROOT / "App/HMobilePinchUITests").glob("*.swift")):
+        text = path.read_text()
+        # Each class owns the following methods up to the next class. One file
+        # can contain multiple XCTest classes (ProgressChecks/UploadPauseChecks).
+        suites = list(re.finditer(r"(?:final\s+)?class\s+(\w+)\s*:\s*XCTestCase\b", text))
+        cases = []
+        for i, suite in enumerate(suites):
+            end = suites[i + 1].start() if i + 1 < len(suites) else len(text)
+            for name in re.findall(r"func\s+(test\w+)\s*\(", text[suite.end():end]):
+                key = (suite[1], name)
+                cases.append({"case": "/".join(key), "passingObservation": observations.get(key),
+                              "failedObservations": failures.get(key, 0)})
+        if cases:
+            measured = [x["passingObservation"]["seconds"] for x in cases if x["passingObservation"]]
+            files.append({"file": str(path.relative_to(ROOT)), "cases": cases,
+                          "complete": len(measured) == len(cases),
+                          "observedCaseSeconds": sum(measured) if measured else None})
+    result = {"scope": "Latest passing observations per currently named case; historical, not current acceptance.",
+              "timing": "Case sums exclude build, fixture and runner overhead; not suite wall time.",
+              "logsRead": len(paths), "complete": bool(files) and all(x["complete"] for x in files),
+              "files": files}
+    args.output.write_text(json.dumps(result, indent=2) + "\n")
+    print(f"{sum(x['complete'] for x in files)}/{len(files)} files fully observed; report: {args.output}")
+
+
+if __name__ == "__main__":
+    main()

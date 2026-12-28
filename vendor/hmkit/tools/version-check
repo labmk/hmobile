@@ -1,0 +1,147 @@
+#!/bin/sh
+# version-check — a branch that changes anything must move VERSION.
+#
+# The rule is hmkit guardrails.md §8b: VERSION at the repository root is the
+# source of truth, x.yy.z (the middle position always two digits), and the
+# deployed image tag is that number with the dots taken out (1.02.0 -> :v1020). This is the thing that makes the rule
+# survive a busy evening: a change with no version bump is a change nobody can
+# name afterwards, and "I'll bump it at deploy time" is how the tag and the
+# string inside the image drift apart.
+#
+#   tools/version-check [repo]        default: the current directory
+#   tools/version-check [repo] BASE   compare against BASE instead of main
+#
+# Exits 0 if VERSION moved (or nothing else changed), 1 if it did not, 2 if the
+# repository has no VERSION file at all.
+set -e
+repo=${1:-.}
+base=${2:-main}
+cd "$repo"
+
+if [ ! -f VERSION ]; then
+  echo "no VERSION file in $repo — see hmkit guardrails.md §8b" >&2
+  exit 2
+fi
+
+version=$(cat VERSION | tr -d ' \n')
+case "$version" in
+  [0-9].[0-9][0-9].[0-9]) : ;;
+  [0-9].[0-9].[0-9])
+     echo "VERSION is '$version' — the old one-digit form. Since 2026-09-26 it is" >&2
+     echo "x.yy.z: pad the middle, do not renumber ($(echo "$version" | sed 's/\.\([0-9]\)\./.0\1./')), and move" >&2
+     echo "one position for the change as usual (guardrails.md §8b)" >&2
+     exit 1 ;;
+  *) echo "VERSION is '$version' — must be x.yy.z: one digit, two digits, one digit." >&2
+     echo "The image tag is this number without the dots and always four digits, so" >&2
+     echo "z past 9 moves yy and yy past 99 moves x (guardrails.md §8b)" >&2
+     exit 1 ;;
+esac
+
+# THE DEPLOY MANIFEST CARRIES THE VERSION A SECOND TIME, and a second copy
+# that only a human remembers to move is one that goes stale silently.
+#
+# hmedia 2026-09-19: 5.6.1, 5.6.2, 5.7.0, 5.7.1 and 5.7.2 all merged to main
+# with `image:` in deploy/*.yaml left at :v560. VERSION moved every time, so
+# this check passed every time, and the four pods went on running five
+# releases behind - the code was in main and nowhere else. Nothing else could
+# catch it: the suite runs against a freshly built image, `podman ps` reports
+# a healthy pod without saying which release it is, and /api/version answers
+# correctly for whatever IS running.
+#
+# It is a WARNING, not a failure: the tag legitimately lags between the commit
+# that writes the code and the commit that deploys it. The point is being told
+# at the moment you would otherwise forget.
+#
+# And it runs before EVERY exit, including the two early ones. On the base
+# branch with nothing changed is precisely the state hmedia was in for five
+# releases - a check that only fires on a feature branch would have stayed
+# silent through all of them.
+check_manifest_tags() {
+  tag="v$(echo "$version" | tr -d '.')"
+  stale=""
+  found=0
+  for m in deploy/*.yaml deploy/*.yml kube/*.yaml; do
+    [ -f "$m" ] || continue
+    got=$(grep -oE 'image: [^ ]*:v[0-9]+' "$m" | grep -oE 'v[0-9]+$' | head -1) || true
+    [ -n "$got" ] || continue
+    found=$((found + 1))
+    [ "$got" = "$tag" ] || stale="$stale $m=$got"
+  done
+
+  # SAY SO WHEN THERE WAS NOTHING TO SCAN - blocks/testing.md, the rule landed
+  # in 3.5.3 the same day, and this check is exactly its shape: it LOCATES its
+  # subject with a glob instead of being handed it, so it can sweep an empty
+  # set and print nothing at all.
+  #
+  # It is not hypothetical here. hmtrip keeps no manifest in its own repo and
+  # hmtree's lives in `hm/kube/hmtree.yaml`, so for two of the four projects
+  # this function walks nothing - and staying silent would read as "the tag
+  # agrees" when the truth is "the tag was never looked at".
+  if [ "$found" -eq 0 ]; then
+    # Only worth saying if this repo builds an image at all. hmkit ships rules
+    # and no container, so there is no tag to disagree with anything and the
+    # note would be pure noise - and a noisy check is one people stop reading,
+    # which costs more than the case it was added for.
+    # Each glob tested on its own: `ls Dockerfile* Containerfile*` exits
+    # NON-ZERO when only one of the two exists, which is every repo here - so
+    # the one-liner silently switched the note off for hmtrip, the repo it was
+    # written for. A guard that fails closed looks exactly like a clean pass.
+    builds_image=0
+    for f in Dockerfile* Containerfile* dockerfile*; do
+      [ -e "$f" ] && builds_image=1
+    done
+    [ "$builds_image" -eq 1 ] || return 0
+    echo "note: no deployment manifest in this repo names a :vNNN image, so the" >&2
+    echo "      tag was NOT checked. If this app deploys from a manifest kept" >&2
+    echo "      elsewhere (hmtree's and hmtrip's live in hm/kube/), check that" >&2
+    echo "      copy by hand - it should read v$(echo "$version" | tr -d '.')." >&2
+    return 0
+  fi
+
+  [ -n "$stale" ] || return 0
+  echo "WARNING: VERSION is $version (tag $tag) but a manifest names another tag:" >&2
+  for e in $stale; do echo "  ${e%=*} -> ${e##*=}" >&2; done
+  echo "A release whose manifest tag did not move deploys the PREVIOUS image," >&2
+  echo "and every other check still passes (hmkit guardrails.md 8b)." >&2
+}
+
+# Nothing to compare against on the base branch itself.
+current=$(git rev-parse --abbrev-ref HEAD)
+if [ "$current" = "$base" ]; then
+  echo "on $base — VERSION $version, image tag v$(echo "$version" | tr -d '.')"
+  check_manifest_tags
+  exit 0
+fi
+
+# A base that does not resolve must fail, not pass. `git diff` errors to stderr and counts zero,
+# `git show` gives an empty "was", and an empty "was" never equals VERSION, so a CI checkout that
+# fetched only the PR head reported a bump that was never compared (hmobile CI, 2026-11-28).
+if ! git rev-parse -q --verify "$base^{commit}" >/dev/null; then
+  echo "no '$base' to compare against: fetch it (a CI checkout needs '$base:$base' and full history)" >&2
+  exit 1
+fi
+
+# Committed AND uncommitted, because the moment this is worth running is
+# while the change is still in the working tree. Counting only `main...HEAD`
+# made it answer "nothing changed" to a branch full of unstaged edits — which
+# is exactly the moment somebody would have believed it.
+committed=$(git diff --name-only "$base"...HEAD | wc -l)
+dirty=$(git status --porcelain | wc -l)
+changed=$((committed + dirty))
+if [ "$changed" -eq 0 ]; then
+  echo "nothing changed against $base"
+  check_manifest_tags
+  exit 0
+fi
+
+was=$(git show "$base":VERSION 2>/dev/null | tr -d ' \n' || true)
+if [ "$was" = "$version" ]; then
+  echo "$changed file(s) changed against $base and VERSION is still $version." >&2
+  echo "Move one position and only one — x for a technology change, yy for new" >&2
+  echo "functionality, z for a fix or an improvement; moving one resets the" >&2
+  echo "ones below it (hmkit guardrails.md §8b)." >&2
+  exit 1
+fi
+
+echo "$changed file(s) changed · VERSION $was -> $version · image tag v$(echo "$version" | tr -d '.')"
+check_manifest_tags

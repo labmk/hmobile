@@ -1,0 +1,743 @@
+{
+  "kind": "record",
+  "title": {
+    "en": "Bookings",
+    "ru": "Бронирования"
+  },
+  "icon": "ticket",
+  "list": {
+    "path": "api/hm/records",
+    "page": "cursor",
+    "search": true,
+    "filters": [
+      {
+        "key": "trip"
+      }
+    ]
+  },
+  "detail": {
+    "path": "api/hm/records/{id}"
+  },
+  "fields": [
+    {
+      "key": "title",
+      "type": "text",
+      "role": "title",
+      "label": {
+        "en": "Booking",
+        "ru": "Бронь"
+      }
+    },
+    {
+      "key": "ref",
+      "type": "text",
+      "label": {
+        "en": "Ref",
+        "ru": "Метка"
+      }
+    },
+    {
+      "key": "route",
+      "type": "text",
+      "label": {
+        "en": "Day route",
+        "ru": "Маршрут дня"
+      }
+    },
+    {
+      "key": "clock",
+      "type": "text",
+      "role": "subtitle",
+      "label": {
+        "en": "Time",
+        "ru": "Время"
+      }
+    },
+    {
+      "key": "day",
+      "type": "date",
+      "role": "date",
+      "label": {
+        "en": "Day",
+        "ru": "День"
+      }
+    },
+    {
+      "key": "type",
+      "type": "enum",
+      "choices": [
+        "transport",
+        "lodging",
+        "activity",
+        "wish",
+        "docref"
+      ],
+      "label": {
+        "en": "Type",
+        "ru": "Тип"
+      }
+    },
+    {
+      "key": "mode",
+      "type": "text",
+      "label": {
+        "en": "By",
+        "ru": "Транспорт"
+      }
+    },
+    {
+      "key": "duration",
+      "type": "text",
+      "label": {
+        "en": "Duration",
+        "ru": "В пути"
+      }
+    },
+    {
+      "key": "nights",
+      "type": "number",
+      "label": {
+        "en": "Nights",
+        "ru": "Ночей"
+      }
+    },
+    {
+      "key": "from",
+      "type": "text",
+      "label": {
+        "en": "From",
+        "ru": "Откуда"
+      }
+    },
+    {
+      "key": "to",
+      "type": "text",
+      "label": {
+        "en": "To",
+        "ru": "Куда"
+      }
+    },
+    {
+      "key": "place",
+      "type": "text",
+      "label": {
+        "en": "Place",
+        "ru": "Место"
+      }
+    },
+    {
+      "key": "confirmation",
+      "type": "text",
+      "label": {
+        "en": "Reference",
+        "ru": "Номер брони"
+      }
+    },
+    {
+      "key": "starts",
+      "type": "datetime",
+      "label": {
+        "en": "Starts",
+        "ru": "Начало"
+      }
+    },
+    {
+      "key": "ends",
+      "type": "datetime",
+      "label": {
+        "en": "Ends",
+        "ru": "Конец"
+      }
+    },
+    {
+      "key": "trip",
+      "type": "ref",
+      "of": "trip",
+      "label": {
+        "en": "Trip",
+        "ru": "Поездка"
+      }
+    },
+    {
+      "key": "documents",
+      "type": "ref",
+      "of": "document",
+      "many": true,
+      "label": {
+        "en": "Documents",
+        "ru": "Документы"
+      }
+    },
+    {
+      "key": "provider",
+      "type": "text",
+      "label": {
+        "en": "Operator",
+        "ru": "Перевозчик"
+      }
+    },
+    {
+      "key": "number",
+      "type": "text",
+      "label": {
+        "en": "Number",
+        "ru": "Рейс"
+      }
+    },
+    {
+      "key": "travellers",
+      "type": "text",
+      "label": {
+        "en": "Travellers",
+        "ru": "Путешественники"
+      }
+    },
+    {
+      "key": "coach",
+      "type": "text",
+      "label": {
+        "en": "Coach",
+        "ru": "Вагон"
+      }
+    },
+    {
+      "key": "access_code",
+      "type": "text",
+      "label": {
+        "en": "Door code",
+        "ru": "Код двери"
+      }
+    },
+    {
+      "key": "address",
+      "type": "text",
+      "label": {
+        "en": "Address",
+        "ru": "Адрес"
+      }
+    },
+    {
+      "key": "map",
+      "type": "uri",
+      "label": {
+        "en": "Map",
+        "ru": "Карта"
+      }
+    },
+    {
+      "key": "where",
+      "type": "geo",
+      "label": {
+        "en": "Location",
+        "ru": "Место на карте"
+      },
+      "role": "geo"
+    },
+    {
+      "key": "hours",
+      "type": "text",
+      "label": {
+        "en": "Opening hours",
+        "ru": "Часы работы"
+      }
+    },
+    {
+      "key": "phone",
+      "type": "text",
+      "label": {
+        "en": "Phone",
+        "ru": "Телефон"
+      }
+    },
+    {
+      "key": "price",
+      "type": "text",
+      "label": {
+        "en": "Price",
+        "ru": "Цена"
+      }
+    },
+    {
+      "key": "luggage",
+      "type": "text",
+      "label": {
+        "en": "Luggage",
+        "ru": "Багаж"
+      }
+    },
+    {
+      "key": "air_conditioning",
+      "type": "text",
+      "label": {
+        "en": "Air conditioning",
+        "ru": "Кондиционер"
+      }
+    },
+    {
+      "key": "washing_machine",
+      "type": "text",
+      "label": {
+        "en": "Washing machine",
+        "ru": "Стиральная машина"
+      }
+    },
+    {
+      "key": "kitchen",
+      "type": "text",
+      "label": {
+        "en": "Kitchen",
+        "ru": "Кухня"
+      }
+    },
+    {
+      "key": "wifi",
+      "type": "text",
+      "label": {
+        "en": "Wi-Fi",
+        "ru": "Wi-Fi"
+      }
+    },
+    {
+      "key": "guests",
+      "type": "text",
+      "label": {
+        "en": "Guests",
+        "ru": "Гости"
+      }
+    },
+    {
+      "key": "remark",
+      "type": "text",
+      "label": {
+        "en": "Remark",
+        "ru": "Примечание"
+      }
+    },
+    {
+      "key": "doc_kind",
+      "type": "text",
+      "label": {
+        "en": "Document",
+        "ru": "Документ"
+      }
+    },
+    {
+      "key": "doc_number",
+      "type": "text",
+      "label": {
+        "en": "Document number",
+        "ru": "Номер документа"
+      }
+    },
+    {
+      "key": "doc_holder",
+      "type": "text",
+      "label": {
+        "en": "Holder",
+        "ru": "Владелец"
+      }
+    },
+    {
+      "key": "doc_valid_from",
+      "type": "text",
+      "label": {
+        "en": "Valid from",
+        "ru": "Действует с"
+      }
+    },
+    {
+      "key": "doc_valid_until",
+      "type": "text",
+      "label": {
+        "en": "Valid until",
+        "ru": "Действует до"
+      }
+    },
+    {
+      "key": "platform",
+      "type": "text",
+      "label": {
+        "en": "Platform",
+        "ru": "Платформа"
+      }
+    },
+    {
+      "key": "delay",
+      "type": "number",
+      "label": {
+        "en": "Late, minutes",
+        "ru": "Опоздание, мин"
+      }
+    },
+    {
+      "key": "cancelled",
+      "type": "bool",
+      "label": {
+        "en": "Cancelled",
+        "ru": "Отменён"
+      }
+    },
+    {
+      "key": "live_source",
+      "type": "text",
+      "label": {
+        "en": "Live from",
+        "ru": "Источник табло"
+      }
+    },
+    {
+      "key": "weather",
+      "type": "text",
+      "label": {
+        "en": "Weather",
+        "ru": "Погода"
+      }
+    },
+    {
+      "key": "attachments",
+      "type": "file",
+      "label": {
+        "en": "Files",
+        "ru": "Файлы"
+      },
+      "many": true
+    },
+    {
+      "key": "notes",
+      "type": "ref",
+      "of": "note",
+      "many": true,
+      "label": {
+        "en": "Notes",
+        "ru": "Заметки"
+      }
+    }
+  ],
+  "layouts": [
+    "timeline",
+    "list",
+    "map"
+  ],
+  "actions": [
+    {
+      "id": "note",
+      "label": {
+        "en": "Add a note",
+        "ru": "Добавить заметку"
+      },
+      "method": "POST",
+      "path": "api/hm/records/{id}/notes",
+      "form": [
+        {
+          "key": "body",
+          "type": "string",
+          "label": "Note"
+        }
+      ]
+    },
+    {
+      "id": "edit-transport",
+      "label": {
+        "en": "Edit",
+        "ru": "Изменить"
+      },
+      "method": "PATCH",
+      "path": "api/hm/records/{id}/transport",
+      "when": {
+        "type": [
+          "transport"
+        ]
+      },
+      "prepare": "api/hm/records/{id}/proposal",
+      "form": [
+        {
+          "key": "mode",
+          "type": "string",
+          "label": "Mode"
+        },
+        {
+          "key": "number",
+          "type": "string",
+          "label": "Number"
+        },
+        {
+          "key": "from",
+          "type": "string",
+          "label": "From"
+        },
+        {
+          "key": "to",
+          "type": "string",
+          "label": "To"
+        },
+        {
+          "key": "starts",
+          "type": "datetime",
+          "label": "Start"
+        },
+        {
+          "key": "ends",
+          "type": "datetime",
+          "label": "End"
+        },
+        {
+          "key": "coach",
+          "type": "string",
+          "label": "Coach"
+        },
+        {
+          "key": "confirmation",
+          "type": "string",
+          "label": "Confirmation"
+        },
+        {
+          "key": "luggage",
+          "type": "string",
+          "label": "Luggage"
+        },
+        {
+          "key": "price",
+          "type": "string",
+          "label": "Price"
+        },
+        {
+          "key": "remark",
+          "type": "string",
+          "label": "Remark"
+        }
+      ]
+    },
+    {
+      "id": "edit-lodging",
+      "label": {
+        "en": "Edit",
+        "ru": "Изменить"
+      },
+      "method": "PATCH",
+      "path": "api/hm/records/{id}/lodging",
+      "when": {
+        "type": [
+          "lodging"
+        ]
+      },
+      "prepare": "api/hm/records/{id}/proposal",
+      "form": [
+        {
+          "key": "place",
+          "type": "string",
+          "label": "Place"
+        },
+        {
+          "key": "address",
+          "type": "string",
+          "label": "Address"
+        },
+        {
+          "key": "starts",
+          "type": "datetime",
+          "label": "Start"
+        },
+        {
+          "key": "ends",
+          "type": "datetime",
+          "label": "End"
+        },
+        {
+          "key": "confirmation",
+          "type": "string",
+          "label": "Confirmation"
+        },
+        {
+          "key": "access_code",
+          "type": "string",
+          "label": "Access code"
+        },
+        {
+          "key": "phone",
+          "type": "string",
+          "label": "Phone"
+        },
+        {
+          "key": "guests",
+          "type": "string",
+          "label": "Guests"
+        },
+        {
+          "key": "price",
+          "type": "string",
+          "label": "Price"
+        },
+        {
+          "key": "air_conditioning",
+          "type": "string",
+          "label": "Air conditioning"
+        },
+        {
+          "key": "washing_machine",
+          "type": "string",
+          "label": "Washing machine"
+        },
+        {
+          "key": "kitchen",
+          "type": "string",
+          "label": "Kitchen"
+        },
+        {
+          "key": "wifi",
+          "type": "string",
+          "label": "Wifi"
+        },
+        {
+          "key": "remark",
+          "type": "string",
+          "label": "Remark"
+        }
+      ]
+    },
+    {
+      "id": "edit-activity",
+      "label": {
+        "en": "Edit",
+        "ru": "Изменить"
+      },
+      "method": "PATCH",
+      "path": "api/hm/records/{id}/activity",
+      "when": {
+        "type": [
+          "activity"
+        ]
+      },
+      "prepare": "api/hm/records/{id}/proposal",
+      "form": [
+        {
+          "key": "place",
+          "type": "string",
+          "label": "Place"
+        },
+        {
+          "key": "address",
+          "type": "string",
+          "label": "Address"
+        },
+        {
+          "key": "starts",
+          "type": "datetime",
+          "label": "Start"
+        },
+        {
+          "key": "ends",
+          "type": "datetime",
+          "label": "End"
+        },
+        {
+          "key": "confirmation",
+          "type": "string",
+          "label": "Confirmation"
+        },
+        {
+          "key": "phone",
+          "type": "string",
+          "label": "Phone"
+        },
+        {
+          "key": "price",
+          "type": "string",
+          "label": "Price"
+        },
+        {
+          "key": "remark",
+          "type": "string",
+          "label": "Remark"
+        }
+      ]
+    },
+    {
+      "id": "edit-wish",
+      "label": {
+        "en": "Edit",
+        "ru": "Изменить"
+      },
+      "method": "PATCH",
+      "path": "api/hm/records/{id}/wish",
+      "when": {
+        "type": [
+          "wish"
+        ]
+      },
+      "prepare": "api/hm/records/{id}/proposal",
+      "form": [
+        {
+          "key": "place",
+          "type": "string",
+          "label": "Place"
+        },
+        {
+          "key": "address",
+          "type": "string",
+          "label": "Address"
+        },
+        {
+          "key": "remark",
+          "type": "string",
+          "label": "Remark"
+        }
+      ]
+    },
+    {
+      "id": "edit-docref",
+      "label": {
+        "en": "Edit",
+        "ru": "Изменить"
+      },
+      "method": "PATCH",
+      "path": "api/hm/records/{id}/docref",
+      "when": {
+        "type": [
+          "docref"
+        ]
+      },
+      "prepare": "api/hm/records/{id}/proposal",
+      "form": [
+        {
+          "key": "doc_kind",
+          "type": "string",
+          "label": "Doc kind"
+        },
+        {
+          "key": "doc_number",
+          "type": "string",
+          "label": "Doc number"
+        },
+        {
+          "key": "doc_holder",
+          "type": "string",
+          "label": "Doc holder"
+        },
+        {
+          "key": "doc_valid_from",
+          "type": "string",
+          "label": "Doc valid from"
+        },
+        {
+          "key": "doc_valid_until",
+          "type": "string",
+          "label": "Doc valid until"
+        },
+        {
+          "key": "remark",
+          "type": "string",
+          "label": "Remark"
+        }
+      ]
+    },
+    {
+      "id": "delete",
+      "label": {
+        "en": "Delete",
+        "ru": "Удалить"
+      },
+      "method": "DELETE",
+      "path": "api/hm/records/{id}"
+    }
+  ]
+}

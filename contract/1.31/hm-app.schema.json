@@ -1,0 +1,114 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://raw.githubusercontent.com/labmk/hmkit/main/contract/hm-app.schema.json",
+  "title": "hm-app contract 1.10",
+  "description": "Served at <base>/.well-known/hm-app.json. Text spec: contract/spec.md. Keep to the subset tools/contract-check interprets: type, required, properties, additionalProperties, enum, pattern, items, minimum, $defs/$ref.",
+  "type": "object",
+  "required": ["contract", "app", "version", "health"],
+  "additionalProperties": false,
+  "properties": {
+    "contract":   { "type": "string", "pattern": "^1\\.[0-9]+$" },
+    "app":        { "type": "string", "pattern": "^[a-z][a-z0-9]{1,23}$" },
+    "name":       { "type": "string", "pattern": "^HM" },
+    "version":    { "type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$" },
+    "base_path":  { "type": "string", "pattern": "^(/|/[a-z][a-z0-9]{1,23})$" },
+    "icon":       { "$ref": "#/$defs/rel" },
+    "health":     { "$ref": "#/$defs/rel" },
+    "managed_by": { "type": ["string", "null"] },
+    "anonymous":  { "type": "boolean" },
+    "sso": {
+      "type": "object", "required": ["accepts"], "additionalProperties": false,
+      "properties": { "accepts": { "type": "string", "enum": ["hm-access/1"] } }
+    },
+    "admin": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "schema": { "$ref": "#/$defs/rel" },
+        "config": { "$ref": "#/$defs/rel" },
+        "backup": { "$ref": "#/$defs/rel" },
+        "reset":  { "$ref": "#/$defs/rel" },
+        "users":  { "$ref": "#/$defs/rel" },
+        "access": {
+          "type": "object", "required": ["url", "roles"], "additionalProperties": false,
+          "properties": {
+            "url":    { "$ref": "#/$defs/rel" },
+            "roles":  { "type": "array", "items": { "$ref": "#/$defs/word" } },
+            "scopes": { "type": "array", "items": { "$ref": "#/$defs/word" } }
+          }
+        }
+      }
+    },
+    "ingest": {
+      "type": "object", "required": ["url", "accepts"], "additionalProperties": false,
+      "properties": {
+        "url":       { "$ref": "#/$defs/rel" },
+        "accepts":   { "type": "array", "items": { "type": "string", "pattern": "^[a-z]+/([a-z0-9.+-]+|\\*)$" } },
+        "hints":     { "type": "array", "items": { "$ref": "#/$defs/word" } },
+        "max_bytes": { "type": "integer", "minimum": 1 },
+        "resumable": { "type": "boolean" },
+        "into":      { "type": "array", "items": { "$ref": "#/$defs/word" }, "description": "contract 1.26, spec.md §11: the entities an upload can be filed into" },
+        "into_only": { "type": "boolean", "description": "contract 1.31, spec.md §11: an upload is taken only with an `into`; HMC never preselects, defaults or auto-routes to this app" }
+      }
+    },
+    "search":   { "$ref": "#/$defs/rel" },
+    "resolve":  { "$ref": "#/$defs/rel" },
+    "entities": { "type": "array", "items": { "$ref": "#/$defs/word" } },
+    "events":   { "$ref": "#/$defs/rel" },
+    "classify": { "$ref": "#/$defs/rel", "description": "contract 1.8, spec.md §11: score one item against rulesets; only with ai.purposes embed.image" },
+    "bots": {
+      "type": "array",
+      "items": {
+        "type": "object", "required": ["id"], "additionalProperties": false,
+        "properties": {
+          "id":       { "$ref": "#/$defs/word" },
+          "settings": { "type": "array", "items": { "$ref": "#/$defs/word" } }
+        }
+      }
+    },
+    "ai": {
+      "type": "object", "required": ["purposes"], "additionalProperties": false,
+      "description": "The AI purposes the app uses (contract 1.6, vision.extract 1.7; spec.md §10). Never a model: HMC maps a purpose to one.",
+      "properties": { "purposes": { "type": "array", "items": { "$ref": "#/$defs/purpose" } } }
+    },
+    "views": { "$ref": "#/$defs/rel", "description": "hm-views/1: what the app's content looks like to a generic client (contract 1.13, spec.md §13)" },
+    "sync": {
+      "type": "object", "required": ["url", "kinds"], "additionalProperties": false,
+      "description": "the carried copy: a walk of the revision log, and the kinds it carries whole (contract 1.29, spec.md §16)",
+      "properties": {
+        "url": { "$ref": "#/$defs/rel" },
+        "kinds": { "type": "array", "items": { "$ref": "#/$defs/word" } }
+      }
+    },
+    "observability": {
+      "type": "object", "required": ["metrics"], "additionalProperties": false,
+      "description": "Prometheus metrics, declared series, optional Grafana dashboard (contract 1.10, spec.md §12)",
+      "properties": {
+        "metrics":   { "$ref": "#/$defs/rel" },
+        "dashboard": { "$ref": "#/$defs/rel" },
+        "series": { "type": "array", "items": {
+          "type": "object", "required": ["name", "meaning"], "additionalProperties": false,
+          "properties": {
+            "name":    { "type": "string", "pattern": "^[a-zA-Z_:][a-zA-Z0-9_:]*$" },
+            "meaning": { "type": "string", "pattern": "^\\S.*$" }
+          } } }
+      }
+    },
+    "storage": {
+      "type": "object", "required": ["data"], "additionalProperties": false,
+      "description": "Container paths holding the app's durable state (contract 1.3, spec.md §8)",
+      "properties": {
+        "data":      { "$ref": "#/$defs/path" },
+        "config":    { "$ref": "#/$defs/path" },
+        "snapshots": { "$ref": "#/$defs/path" }
+      }
+    }
+  },
+  "$defs": {
+    "rel":  { "type": "string", "pattern": "^(?![a-zA-Z][a-zA-Z0-9+.-]*:)(?!/)(?!\\.\\./)[^\\s]*$",
+              "description": "Relative to the base path: no scheme, no leading slash, no ../" },
+    "word": { "type": "string", "pattern": "^[a-z][a-z0-9_-]{0,31}$" },
+    "purpose": { "type": "string", "enum": ["text.extract", "text.label", "text.ask", "embed.image", "ocr", "vision.describe", "vision.extract"] },
+    "path": { "type": "string", "pattern": "^(?!.*(^|/)\\.\\.(/|$))/[A-Za-z0-9._/-]+$",
+              "description": "An absolute path inside the container: leading slash, no .., no spaces" }
+  }
+}

@@ -1,0 +1,186 @@
+{
+  "trip": [
+    {
+      "id": "t1",
+      "name": "Invented first trip",
+      "archived": true,
+      "start": "2027-05-10",
+      "end": "2027-05-18",
+      "itinerary": [
+        "hm://hmtrip/record/r1",
+        "hm://hmtrip/record/r3",
+        "hm://hmtrip/record/r4",
+        "hm://hmtrip/record/r5",
+        "hm://hmtrip/record/r6",
+        "hm://hmtrip/record/r7",
+        "hm://hmtrip/record/r8",
+        "hm://hmtrip/record/r9",
+        "hm://hmtrip/record/w1"
+      ],
+      "gaps": [
+        "hm://hmtrip/gap/g1",
+        "hm://hmtrip/gap/g2"
+      ]
+    },
+    {
+      "id": "t2",
+      "name": "Invented other trip",
+      "start": "2027-06-10",
+      "end": "2027-06-10",
+      "itinerary": [
+        "hm://hmtrip/record/r2"
+      ],
+      "gaps": []
+    }
+  ],
+  "record": [
+    {
+      "id": "r1",
+      "title": "Invented flight Bluehaven \u2192 Amberport",
+      "day": "2027-05-10",
+      "type": "transport",
+      "mode": "flight",
+      "clock": "09:00 \u2013 11:00",
+      "duration": "2h 00m",
+      "confirmation": "INV-FLIGHT",
+      "documents": [
+        "hm://hmtrip/document/d1",
+        "hm://hmtrip/document/d2"
+      ],
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "r3",
+      "title": "Invented transfer Amberport Airport \u2192 Lantern House",
+      "day": "2027-05-10",
+      "type": "transport",
+      "mode": "taxi",
+      "clock": "11:00 \u2013 11:30",
+      "duration": "0h 30m",
+      "documents": [],
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "r4",
+      "title": "Invented museum visit",
+      "day": "2027-05-10",
+      "type": "activity",
+      "clock": "18:00",
+      "documents": [],
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "r5",
+      "title": "Lantern House",
+      "day": "2027-05-10",
+      "type": "lodging",
+      "clock": "15:00",
+      "nights": 3,
+      "confirmation": "INV-STAY",
+      "documents": [
+        "hm://hmtrip/document/d3"
+      ],
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "r6",
+      "title": "Invented onward train Amberport \u2192 Cedarbay",
+      "day": "2027-05-13",
+      "type": "transport",
+      "mode": "train",
+      "clock": "10:00 \u2013 11:40",
+      "duration": "1h 40m",
+      "documents": [],
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "r7",
+      "title": "Invented transfer Cedarbay Station \u2192 Orchard Hotel",
+      "day": "2027-05-13",
+      "type": "transport",
+      "mode": "shuttle",
+      "clock": "11:40",
+      "documents": [],
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "r8",
+      "title": "Orchard Hotel",
+      "day": "2027-05-13",
+      "type": "lodging",
+      "clock": "15:00",
+      "nights": 4,
+      "documents": [],
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "r9",
+      "title": "Invented return flight Cedarbay \u2192 Bluehaven",
+      "day": "2027-05-17",
+      "type": "transport",
+      "mode": "flight",
+      "clock": "23:00 \u2013 01:10",
+      "duration": "2h 10m",
+      "documents": [],
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "w1",
+      "title": "Invented undated garden wish",
+      "day": null,
+      "type": "wish",
+      "documents": [],
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "r2",
+      "title": "Invented other train",
+      "day": "2027-06-10",
+      "type": "transport",
+      "mode": "train",
+      "clock": "11:00 \u2013 12:00",
+      "trip": "hm://hmtrip/trip/t2",
+      "documents": []
+    }
+  ],
+  "document": [
+    {
+      "id": "d1",
+      "name": "Invented boarding pass.pdf",
+      "kind": "pdf",
+      "page": "api/v1/pinchthumb/1.png",
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "d2",
+      "name": "Invented connecting ticket.pdf",
+      "kind": "pdf",
+      "page": "api/v1/pinchthumb/2.png",
+      "trip": "hm://hmtrip/trip/t1"
+    },
+    {
+      "id": "d3",
+      "name": "Invented stay.pdf",
+      "kind": "pdf",
+      "page": "api/v1/pinchthumb/3.png",
+      "trip": "hm://hmtrip/trip/t1"
+    }
+  ],
+  "gap": [
+    {
+      "id": "g1",
+      "message": "Check the invented onward transfer",
+      "remedy": "Confirm the station connection",
+      "starts": "2027-05-13",
+      "severity": "warn",
+      "ignored": false
+    },
+    {
+      "id": "g2",
+      "message": "Invented reminder put aside",
+      "starts": "2027-05-13",
+      "severity": "info",
+      "ignored": true
+    }
+  ]
+}

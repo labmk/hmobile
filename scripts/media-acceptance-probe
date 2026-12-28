@@ -1,0 +1,176 @@
+#!/usr/bin/env python3
+"""Isolated simulator: real PhotoKit sync/reinstall/claims and manual all-parts cleanup.
+Needs a HMobilePinch build-for-testing --runner. Creates its own disposable iPhone 17;
+never signs into production or touches another simulator's media. Evidence stays in --output.
+"""
+import argparse, hashlib, json, pathlib, plistlib, re, runpy, shutil, sqlite3, subprocess, time
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+APP_ID = 'com.arzumani.hmobile'
+HELPER_ID = 'com.novak.invented-media'
+def command(args, **kwargs):
+    return subprocess.check_output(args, text=True, **kwargs).strip()
+def wait(check, label, seconds=120):
+    deadline = time.monotonic() + seconds
+    while time.monotonic() < deadline:
+        result = check()
+        if result: return result
+        time.sleep(1)
+    raise RuntimeError('Timed out: ' + label)
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--output', type=pathlib.Path, required=True)
+    p.add_argument('--runner', type=pathlib.Path, required=True)
+    args = p.parse_args(); out = args.output.resolve(); out.mkdir()
+    report = {'revision':command(['git','rev-parse','HEAD'],cwd=ROOT),'dirty':bool(command(['git','status','--porcelain'],cwd=ROOT)),'passed':False}
+    device = command(['xcrun','simctl','create','HMC invented media acceptance','com.apple.CoreSimulator.SimDeviceType.iPhone-17','com.apple.CoreSimulator.SimRuntime.iOS-27-0'])
+    report['device'] = device
+    def sim(*args): return command(['xcrun','simctl',*args])
+    def container(bundle, kind='data'): return pathlib.Path(sim('get_app_container',device,bundle,kind))
+    def install():
+        subprocess.run(['xcrun','simctl','uninstall',device,APP_ID],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        sim('install',device,str(app)); sim('privacy',device,'grant','photos',APP_ID)
+        group = container(APP_ID,'group.' + APP_ID)
+        known = list(group.glob('Uploads/**/sources.json')) + list(group.glob('Uploads/**/ledger.json'))
+        assert not known, 'Reinstall retained a local ledger; no empty-ledger acceptance'
+        return group
+    def freed_ids():
+        journals = list(group.glob('Uploads/**/hmfoto-device-deletes.json'))
+        assert len(journals) <= 1, 'Expected one account ledger'
+        return set(json.loads(journals[0].read_text()).get('freed', [])) if journals else set()
+    def launch(sync=True):
+        return sim('launch',device,APP_ID,'-hmPinchProbe','-hmcOrigin',origin,'-hmSignIn','alice:alice-pass','-hmPhotoAlbums','("' + album + '")')
+    def seed(action, count):
+        print('PhotoKit phase: ' + action, flush=True)
+        destination = container(HELPER_ID) / 'Documents/manifest.json'
+        destination.unlink(missing_ok=True)
+        error = destination.parent/'error.txt'; error.unlink(missing_ok=True)
+        sim('launch',device,HELPER_ID,action)
+        def completed():
+            if error.exists(): raise RuntimeError('PhotoKit fixture: ' + error.read_text())
+            return destination.exists()
+        wait(completed, 'PhotoKit ' + action)
+        data = json.loads(destination.read_text()); assert len(data) == count
+        (out / (action + '-manifest.json')).write_text(json.dumps(data,indent=2))
+        return data
+    received, claims, index_reads = [], [], []
+    state = {'mode':'full'}
+    def configure(mock):
+        mock.DEMO_CONTRACT['ingest']['accepts'] += ['video/*']
+        send, claim, sources = mock.hmc_send, mock.hmc_claim, mock.hmc_sources
+        def sending(sid, targets, sub):
+            spool = mock.HMC_SPOOL[sid]
+            row = {'sha256':spool['sha256'],'bytes':len(spool['data']),'source':spool['source'],'mime':spool['mime']}
+            result = send(sid,targets,sub); row['results'] = [r['result'] for r in result[1].get('receipts',[])]
+            received.append(row); return result
+        def claiming(sub, body):
+            result = claim(sub,body); claims.append({'items':body['items'],'answer':result[1]}); return result
+        def listing(sub, query):
+            status, body = sources(sub,query)
+            rows = [dict(r) for r in body.get('sources',[])]
+            mode = state['mode']
+            if mode == 'missing-motion': rows = [r for r in rows if not (r['source'] or '').endswith('#motion')]
+            if mode == 'missing-edit': rows = [r for r in rows if not (r['source'] or '').endswith('#edit')]
+            for row in rows:
+                if mode == 'wrong-size': row['bytes'] += 1
+                if mode == 'wrong-hash': row['sha256'] = '0' * 64
+                if mode == 'undone': row['result'] = 'undone'
+            index_reads.append({'mode':mode,'count':len(rows)})
+            return status, dict(body,sources=rows)
+        mock.hmc_send, mock.hmc_claim, mock.hmc_sources = sending, claiming, listing
+        post, get = mock.H.do_POST, mock.H.do_GET
+        def posting(handler):
+            if handler.path == '/_media/mode':
+                state['mode'] = handler.rfile.read(int(handler.headers['Content-Length'])).decode()
+                if state['mode'] == 'after-decline':
+                    database = pathlib.Path.home()/('Library/Developer/CoreSimulator/Devices/'+device+'/data/Media/PhotoData/Photos.sqlite')
+                    connection = sqlite3.connect(database.as_uri()+'?mode=ro',uri=True)
+                    uuids = [a['id'].split('/')[0] for a in extended]
+                    state['declineActive'] = connection.execute('SELECT COUNT(*) FROM ZASSET WHERE ZTRASHEDSTATE=0 AND ZUUID IN ('+','.join('?' for _ in uuids)+')',uuids).fetchone()[0]
+                    connection.close()
+                    state['declineFreed'] = sorted(freed_ids())
+                return handler.send(204)
+            return post(handler)
+        mock.H.do_POST = posting
+        state['mock'] = mock
+    try:
+        sim('boot',device)
+        sim('bootstatus',device,'-b')
+        helper = out / 'InventedMedia.app'; helper.mkdir()
+        fixture = runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))
+        for i in range(13): (helper/f'pattern-{i}.png').write_bytes(fixture['png'](64,64,i))
+        for ext in ['jpg','mov']: shutil.copyfile(ROOT/f'App/HMobilePinchUITests/LiveShareFixtures/Invented.{ext}',helper/f'Invented.{ext}')
+        info = {'CFBundleIdentifier':HELPER_ID,'CFBundleExecutable':'InventedMedia','CFBundleName':'InventedMedia',
+            'CFBundleVersion':'1','CFBundleShortVersionString':'1.0','CFBundlePackageType':'APPL','MinimumOSVersion':'17.0',
+            'NSPhotoLibraryUsageDescription':'Disposable invented test library', 'NSPhotoLibraryAddUsageDescription':'Disposable invented test library',
+            'UILaunchScreen':{},'UIApplicationSceneManifest':{'UIApplicationSupportsMultipleScenes':False,'UISceneConfigurations':{}}}
+        (helper/'Info.plist').write_bytes(plistlib.dumps(info))
+        with (out/'helper-build.log').open('w') as log:
+            subprocess.run(['xcrun','--sdk','iphonesimulator','swiftc','-parse-as-library','-swift-version','5','-sdk',command(['xcrun','--sdk','iphonesimulator','--show-sdk-path']),
+                '-target','arm64-apple-ios17.0-simulator',str(ROOT/'scripts/media-library-fixture.swift'),'-o',str(helper/'InventedMedia')],stdout=log,stderr=subprocess.STDOUT,check=True)
+        subprocess.run(['codesign','--force','--sign','-',str(helper)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=True)
+        sim('install',device,str(helper)); sim('privacy',device,'grant','photos',HELPER_ID)
+        initial = seed('seed',13)
+        album = (container(HELPER_ID)/'Documents/album.txt').read_text()
+        assert (container(HELPER_ID)/'Documents/album-count.txt').read_text() == '13', 'Invented album must contain every seeded asset'
+        products = args.runner.resolve()/'Build/Products'; app = products/'Debug-iphonesimulator/HMobile.app'
+        report['appSHA256'] = hashlib.sha256((app/'HMobile.debug.dylib').read_bytes()).hexdigest()
+        with fixture['start'](ROOT,out,'three',configure=configure) as (origin,_):
+            group = install(); launch()
+            print('Waiting for initial ingests', flush=True)
+            wait(lambda: len(received)==13 and all(r['results']==['delivered'] for r in received),'initial 13 ingests')
+            expected = {r['sha256'] for a in initial for r in a['parts']}
+            assert {r['sha256'] for r in received} == expected
+            sim('terminate',device,APP_ID)
+            group = install(); launch()
+            wait(lambda: list(group.glob('Uploads/**/sources.json')), 'restored sources')
+            time.sleep(5); assert len(received)==13 and not claims
+            report['reinstall'] = {'initialIngests':13,'repeatedIngests':0,'emptyLedgerBeforeLaunch':True}
+            sim('terminate',device,APP_ID)
+            for r in state['mock'].HMC_RECEIPTS: r['source'] = None
+            group = install(); launch()
+            wait(lambda: sum(len(c['answer'].get('claimed',[])) for c in claims)==13,'hash claims')
+            time.sleep(5); assert len(received)==13
+            report['legacyClaims'] = {'claimed':13,'repeatedIngests':0}
+            sim('terminate',device,APP_ID)
+            extended = seed('extend',14)
+            launch()
+            wait(lambda: len(received)==16,'Live pair and edit upload')
+            required = {r['sha256'] for a in extended for r in a['parts']}
+            assert {r['sha256'] for r in received} == required, 'All original/rendered/motion bytes must match PhotoKit exports'
+            sim('terminate',device,APP_ID)
+            config = plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes())
+            helpers = runpy.run_path(str(ROOT/'scripts/pinch-probe')); config = helpers['expand_testroot'](config,products)
+            target = list(helpers['xctestrun_targets'](config))[0]
+            target.setdefault('TestingEnvironmentVariables',{})['HM_MEDIA_PORT'] = origin.rsplit(':',1)[1]
+            target['UITargetAppPath'] = str(app)
+            path = out/'media.xctestrun'; path.write_bytes(plistlib.dumps(config))
+            with (out/'test.log').open('w') as log:
+                result = subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+device,
+                    '-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/MediaCleanupChecks/testContentFiltersCompletePartsAndDeletion',
+                    '-resultBundlePath',str(out/'media.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+            report['testExitCode'] = result.returncode
+            report['cases'] = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.MediaCleanupChecks (\w+)\]' (passed|failed)", (out/'test.log').read_text()))
+            assert report['cases'] == {'testContentFiltersCompletePartsAndDeletion':'passed'}, 'Expected native check must execute and pass'
+            installed = container(APP_ID,'app')
+            report['installedSHA256'] = hashlib.sha256((installed/'HMobile.debug.dylib').read_bytes()).hexdigest()
+            assert report['installedSHA256'] == report['appSHA256']
+            assert result.returncode == 0
+            remaining = seed('inspect',2)
+            report['remaining'] = remaining
+            remaining_ids = {a['id'] for a in remaining}
+            assert remaining_ids == {a['id'] for a in initial if a['favorite'] or any(r['filename']=='pattern-1.png' for r in a['parts'])}
+            freed = freed_ids()
+            assert freed == {a['id'] for a in extended} - remaining_ids
+            report['confirmedFreed'] = len(freed)
+            assert len(received)==16
+            report['declineActive'] = state.get('declineActive')
+            assert report['declineActive'] == 14
+            assert state.get('declineFreed') == []
+            assert {r['mode'] for r in index_reads} >= {'full','missing-motion','missing-edit','wrong-size','wrong-hash','undone'}
+            report['passed'] = not report['dirty']
+    finally:
+        report.update(received=received,claims=claims,indexReads=index_reads)
+        (out/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+        print(json.dumps({k:v for k,v in report.items() if k not in ['received','claims','remaining','indexReads']}))
+    return 0 if report['passed'] else 1
+if __name__ == '__main__': raise SystemExit(main())

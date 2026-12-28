@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Native visible-progress acceptance, using invented loopback operations only."""
+import argparse
+import collections
+import copy
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+import time
+import threading
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--runner", required=True, type=pathlib.Path)
+    parser.add_argument("--output", required=True, type=pathlib.Path)
+    parser.add_argument("--appearance", choices=["light", "dark"], default="light")
+    parser.add_argument("--only", choices=["testReportSuccessAndFailure", "testHMCUpdateWaitsForVersionReadback", "testManagedUpdateSuccessAndFailure", "testLargeTextReportProgress"])
+    args = parser.parse_args()
+    out = args.output.resolve(); out.mkdir()
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))
+    reports, writes, reads = [], [], []
+    counts = collections.Counter()
+    starts = {}
+    gates, releases = {}, []
+
+    def configure(mock):
+        for name in ["hmc", "managed", "failed", "large"]:
+            mock.HMC_PEOPLE[name] = dict(mock.HMC_PEOPLE["alice"], handle=name, display=name.capitalize())
+            mock.USERS[name] = name + "-pass"
+        person, post = mock.hmc_person_api, mock.H.do_POST
+
+        def api(method, path, who, body, raw=b"", q=None):
+            route, user = path[len("/_hmc/api/"):], who["sub"]
+            if method == "GET": reads.append({"user": user, "route": route})
+            else: writes.append({"user": user, "route": route, "body": body})
+            if route == "attention" and method == "GET":
+                hmc = user == "hmc"
+                return 200, {"summary": {"level": "yellow", "red": 0, "yellow": 2, "acked": 0}, "items": [{
+                    "key": "newer:fixture", "severity": "yellow", "text": "Invented update available", "href": "",
+                    "ack": None, "subject": "HMC" if hmc else "HMdemo", "status": "Update available", "reason": "",
+                    "update": {"app": "hmc" if hmc else "demo", "tag": "v0003" if hmc else "v0002", "running": "v0001", "busy": False, "action": "hmc" if hmc else "update"}},
+                    {"key": "fixture:idle", "severity": "yellow", "text": "Other fixture note", "subject": "Other fixture note", "status": "Review", "reason": "", "href": "", "ack": None, "update": None}]}
+            if route == "system" and method == "GET":
+                counts["system:" + user] += 1
+                if user in starts and counts["system:" + user] == 2:
+                    return 503, {"error": "Synthetic restart in progress"}
+                value = copy.deepcopy(mock.hmc_system())
+                done = user in starts and time.monotonic() - starts[user] >= 12
+                value["version"] = {"running": "0.00.3" if done else "0.00.1", "newer": [] if done else ["v0003"], "error": None}
+                if user in starts and counts["system:" + user] == 3:
+                    value["version"]["error"] = "Synthetic registry read failed"
+                return 200, value
+            if route == "system/update" and method == "POST":
+                starts[user] = time.monotonic()
+                time.sleep(2)
+                return 202, {"tag": "v0003", "from": "v0001"}
+            if route == "ops/apps/demo/update" and method == "POST":
+                starts[user] = time.monotonic()
+                time.sleep(3)
+                return 202, {"op": user + "-operation"}
+            if route.startswith("ops/apps/demo/operations/") and method == "GET":
+                running = time.monotonic() - starts[user] < 10
+                return 200, {"op": route.rsplit("/", 1)[1], "app": "demo", "kind": "update",
+                    "state": "running" if running else "failed" if user == "failed" else "ok",
+                    "finished": None if running else 1, "detail": "Invented update result"}
+            return person(method, path, who, body, raw, q)
+
+        def upload(self):
+            if self.path == "/__progress/release":
+                body = self.body(); key = (body["user"], body["attempt"])
+                releases.append(key)
+                gates.setdefault(key, threading.Event()).set()
+                return self.send(200, {})
+            if self.path != "/_hmc/api/ingest": return post(self)
+            who = self.identity()
+            if not who: return self.send(401, {"error": "unauthenticated"})
+            raw = self.raw_body()
+            parts = mock.form_parts(self.headers.get("Content-Type", ""), raw)
+            assert json.loads(parts["targets"].get_payload(decode=True)) == [{"app": "diag"}]
+            data = parts["file"].get_payload(decode=True)
+            assert data.startswith(b"HMobile diagnostic report")
+            user = who["sub"]; counts["report:" + user] += 1
+            number = counts["report:" + user]
+            reports.append({"user": user, "attempt": number, "sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)})
+            gates.setdefault((user, number), threading.Event()).wait(timeout=90)
+            if user == "alice" and number == 2: return self.send(500, {"error": "Synthetic report refusal"})
+            return self.send(200, {"receipts": [{"id": 9001, "parent": None, "at": 1, "sha256": hashlib.sha256(data).hexdigest(),
+                "filename": "invented-report.txt", "app": "diag", "hint": None, "uri": None, "label": None,
+                "via": "upload", "result": "delivered", "detail": ""}]})
+        mock.hmc_person_api, mock.H.do_POST = api, upload
+
+    fixture = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+    with fixture(ROOT, out, "three", configure=configure) as (origin, _):
+        products = args.runner.resolve() / "Build/Products"
+        config = plistlib.loads(next(products.glob("HMobilePinch_*.xctestrun")).read_bytes())
+        config = helpers["expand_testroot"](config, products)
+        target = list(helpers["xctestrun_targets"](config))[0]
+        target.setdefault("TestingEnvironmentVariables", {})["HM_PROGRESS_PORT"] = origin.rsplit(":", 1)[1]
+        target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        run = out / "progress.xctestrun"; run.write_bytes(plistlib.dumps(config))
+        subprocess.run(["xcrun", "simctl", "boot", DEVICE], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["xcrun", "simctl", "bootstatus", DEVICE, "-b"], stdout=subprocess.DEVNULL, check=True)
+        appearance = subprocess.check_output(["xcrun", "simctl", "ui", DEVICE, "appearance"], text=True).strip()
+        subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", args.appearance], check=True)
+        try:
+            for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, target["UITargetAppPath"]], ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+                subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
+            installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+            hashes = [hashlib.sha256((path / "HMobile.debug.dylib").read_bytes()).hexdigest() for path in [pathlib.Path(target["UITargetAppPath"]), installed]]
+            with (out / "test.log").open("w") as log:
+                result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run), "-destination", "platform=iOS Simulator,id=" + DEVICE,
+                    "-parallel-testing-enabled", "NO", "-collect-test-diagnostics", "never", "-only-testing:HMobilePinchUITests/ProgressChecks" + ("/" + args.only if args.only else ""),
+                    "-resultBundlePath", str(out / "progress.xcresult")], stdout=log, stderr=subprocess.STDOUT)
+        finally:
+            subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", appearance], check=True)
+        cases = re.findall(r"Test Case '-\[HMobilePinchUITests.ProgressChecks ([^\]]+)\]' (passed|failed)", (out / "test.log").read_text())
+        expected = {args.only} if args.only else {"testReportSuccessAndFailure", "testHMCUpdateWaitsForVersionReadback", "testManagedUpdateSuccessAndFailure", "testLargeTextReportProgress"}
+        expected_reports = collections.Counter()
+        if "testReportSuccessAndFailure" in expected: expected_reports["alice"] = 2
+        if "testLargeTextReportProgress" in expected: expected_reports["large"] = 1
+        expected_writes = []
+        if "testHMCUpdateWaitsForVersionReadback" in expected: expected_writes += [{"user": "hmc", "route": "system/update", "body": {"tag": "v0003"}}]
+        if "testManagedUpdateSuccessAndFailure" in expected: expected_writes += [{"user": u, "route": "ops/apps/demo/update", "body": {"tag": "v0002"}} for u in ["managed", "failed"]]
+        writes = [w for w in writes if not w["route"].startswith("theme")]
+        expected_releases = [(user, n) for user, count in expected_reports.items() for n in range(1, count + 1)]
+        exact = collections.Counter(r["user"] for r in reports) == expected_reports and sorted(writes, key=str) == sorted(expected_writes, key=str) and sorted(releases) == sorted(expected_releases)
+        final_revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        final_dirty = bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT))
+        report = {"revision": revision, "finalRevision": final_revision, "dirty": dirty, "finalDirty": final_dirty, "cases": dict(cases), "reports": reports, "writes": writes, "releases": releases,
+            "reads": reads, "exactRequests": exact, "appSHA256": hashes[0], "installedAppSHA256": hashes[1], "appearance": args.appearance,
+            "testExitCode": result.returncode, "passed": not dirty and not final_dirty and revision == final_revision and hashes[0] == hashes[1] and result.returncode == 0
+                and len(cases) == len(expected) and set(dict(cases)) == expected and all(v == "passed" for _, v in cases) and exact}
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps({k: v for k, v in report.items() if k not in ["reads", "reports"]}))
+        return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__": raise SystemExit(main())

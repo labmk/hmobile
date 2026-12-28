@@ -1,0 +1,280 @@
+#!/usr/bin/env python3
+"""Exercise board-driven device deletions with disposable Simulator media."""
+import argparse
+import hashlib
+import json
+import pathlib
+import plistlib
+import re
+import runpy
+import subprocess
+from urllib.parse import parse_qs, urlsplit
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+APP = 'com.arzumani.hmobile'
+
+
+def run(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--runner', required=True, type=pathlib.Path)
+    parser.add_argument('--output', required=True, type=pathlib.Path)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--phone', action='store_true', help='check the phone-to-HMFoto bin direction')
+    modes.add_argument('--cleanup', action='store_true', help='check automatic cleanup with proof and Photos confirmation')
+    modes.add_argument('--correction', action='store_true', help='check HMFoto correction review and reversible Photos edit')
+    modes.add_argument('--gallery', action='store_true', help='check explicit single and selected HMFoto deletes')
+    args = parser.parse_args()
+    output = args.output.resolve()
+    output.mkdir()
+    fixture = runpy.run_path(str(ROOT / 'scripts/pinch-fixture.py'))
+    device = run('xcrun', 'simctl', 'create', 'HMC invented board deletions',
+                 'com.apple.CoreSimulator.SimDeviceType.iPhone-17', 'com.apple.CoreSimulator.SimRuntime.iOS-27-0')
+    products = args.runner.resolve() / 'Build/Products'
+    helper = runpy.run_path(str(ROOT / 'scripts/pinch-probe'))
+    config = helper['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()), products)
+    target = list(helper['xctestrun_targets'](config))[0]
+    app = products / 'Debug-iphonesimulator/HMobile.app'
+    runner = products / 'Debug-iphonesimulator/HMobilePinchUITests-Runner.app'
+    target['UITargetAppPath'] = str(app)
+    runner_id = plistlib.loads((runner / 'Info.plist').read_bytes())['CFBundleIdentifier']
+    state = {'mode': 'active', 'uploads': [], 'walks': [], 'boardReads': [], 'proofRead': False, 'bins': [], 'digests': {}, 'proofs': [], 'reports': [], 'restored': False}
+    if args.gallery:
+        state.update(archiveDeletes=[], explicitReads=[], intents=[])
+    if args.correction:
+        state.update(decisions=[], previews=[], versions=0)
+    report = {'device': device, 'revision': run('git', '-C', str(ROOT), 'rev-parse', 'HEAD'), 'passed': False}
+
+    def configure(mock):
+        mock.DEMO_CONTRACT.update(app='hmfoto', name='HMFoto',
+                                  photo_sync={'path': 'api/hm/photo-sync', 'rows': {'deleted_items': ['to_device', 'to_hmfoto']}})
+        route = '/demo/api/hm/photo-sync'
+        corrected_png = fixture['png'](80, 80, 99)
+        corrected_digest = hashlib.sha256(corrected_png).hexdigest()
+        if args.correction:
+            mock.DEMO_CONTRACT['photo_sync']['corrections'] = True
+        get, post, put, delete = mock.H.do_GET, mock.H.do_POST, mock.H.do_PUT, mock.H.do_DELETE
+        if args.gallery:
+            entity = mock.DEMO_VIEWS['entities'][0]
+            entity.update(kind='photograph', list={'path': 'api/v1/photos', 'page': 'none'}, actions=[
+                {'id': 'delete', 'label': {'en': 'Delete in HMFoto'}, 'method': 'DELETE', 'path': 'api/v1/photos/{id}'},
+                {'id': 'delete_device', 'label': {'en': 'Delete in HMFoto and on device'}, 'method': 'DELETE',
+                 'path': 'api/v1/photos/{id}?device=true'}])
+            mock.DEMO_CONTRACT['entities'] = ['photograph']
+        uri = 'hm://hmfoto/photograph/'
+        now = '2026-12-02T09:00:00Z'
+        since = '2026-12-02T08:00:00Z'
+        later_since = '2026-12-02T11:00:00Z'
+        old = '2026-12-02T07:00:00Z'
+
+        def read(handler):
+            parsed = urlsplit(handler.path)
+            query = parse_qs(parsed.query)
+            if args.gallery and parsed.path.startswith('/demo/api/v1/photos'):
+                names = ('keep', 'detail', 'one', 'two', 'pending')
+                removed = {entry['id'] for entry in state['archiveDeletes']} | {'pending'}
+                items = [{'id': name, 'caption': name.title(), 'taken': '2026-01-01',
+                          'image': f'api/v1/pinchthumb/{i}.png'} for i, name in enumerate(names, 1) if name not in removed]
+                if parsed.path == '/demo/api/v1/photos':
+                    return handler.send(200, {'items': items})
+                item = next((item for item in items if item['id'] == parsed.path.rsplit('/', 1)[-1]), None)
+                return handler.send(200, item) if item else handler.send(404, {})
+            if parsed.path == '/_media/stats':
+                return handler.send(200, state)
+            if args.correction:
+                accepted = bool(state['decisions'])
+                finding_state = 'accepted' if accepted else 'proposed'
+                original = state['digests'].get('correction')
+                item = uri + 'correction'
+                if parsed.path == route + '/corrections':
+                    findings = [{'id': 1, 'uri': item, 'kind': 'dust', 'confidence': .97,
+                                 'sha256': original, 'review': True, 'correctable': True, 'auto': False,
+                                 'state': finding_state}] if original and query.get('state') == [finding_state] else []
+                    return handler.send(200, {'items': findings, 'next': None})
+                if parsed.path == route + '/corrections/1/preview':
+                    side = query['side'][0]
+                    state['previews'].append(side)
+                    png = corrected_png if side == 'after' else fixture['png'](80, 80, 50)
+                    return handler.send(200, png, 'image/png')
+                if parsed.path == route + '/versions':
+                    versions = [{'id': 1, 'uri': item, 'sha256': original,
+                                 'corrected': corrected_digest, 'at': now}] if accepted and query.get('after') == ['0'] else []
+                    return handler.send(200, {'versions': versions, 'next': None})
+                if parsed.path == route + '/versions/file':
+                    assert query == {'uri': [item], 'corrected': [corrected_digest]}
+                    state['versions'] += 1
+                    return handler.send(200, corrected_png, 'image/png', [('ETag', '"' + corrected_digest + '"')])
+            if (args.phone or args.cleanup) and parsed.path == '/_hmc/api/receipts' and query.get('result') == ['delivered']:
+                state['proofRead'] = True
+                if args.phone:
+                    return handler.send(200, {'receipts': [], 'next': None})
+            if args.cleanup and parsed.path == '/demo/api/hm/photo-sync/bin':
+                items = [] if state['restored'] else [{'uri': uri + 'binned', 'binned': now, 'expires': '2027-01-05T00:00:00Z', 'device': 'invented'}]
+                return handler.send(200, {'items': items, 'next': None})
+            if parsed.path == '/_hmc/api/apps':
+                return handler.send(200, {'contract': '2.0', 'links': [],
+                                         'apps': [{'app': 'hmfoto', 'name': 'HMFoto', 'version': '1.00.0', 'base_path': '/demo'}],
+                                         'me': {'handle': 'alice', 'display': 'Invented person', 'is_admin': False}})
+            if parsed.path == '/_hmc/api/sync-board':
+                mode = state['mode']
+                state['boardReads'].append(mode)
+                rows = {name: {'value': 'off', 'allowed': ['off'], 'since': None}
+                        for name in ('new_items', 'new_albums', 'album_contents', 'deleted_albums')}
+                rows['new_items'] = {'value': 'to_hmfoto', 'allowed': ['off', 'to_hmfoto'], 'since': since}
+                direction = 'to_hmfoto' if args.phone else 'to_device'
+                rows['deleted_items'] = {'value': 'off' if args.cleanup or args.correction or args.gallery or mode == 'off' else direction, 'allowed': ['off', direction],
+                                         'since': None if mode == 'off' else later_since if mode == 'reactivated' else since}
+                return handler.send(200, {'revision': {'active': 1, 'off': 2, 'reactivated': 3}[mode], 'app': 'hmfoto',
+                                         'sync': True, 'preset': 'custom', 'rows': rows,
+                                         'cleanup': {'after_days': 7 if args.cleanup else None, 'keep_favourites': True}})
+            if parsed.path == '/demo/api/memes/device-delete-requests':
+                after = int(query.get('after', ['0'])[0])
+                if args.gallery:
+                    state['explicitReads'].append(after)
+                    events = [entry for entry in state['intents'] if entry['id'] > after]
+                    return handler.send(200, {'requests': events, 'next': events[-1]['id'] if events else after})
+                return handler.send(200, {'requests': [], 'next': after})
+            if parsed.path == '/demo/api/hm/photo-sync/deletes':
+                after = int(query.get('after', ['0'])[0])
+                state['walks'].append({'mode': state['mode'], 'after': after})
+                events = [(1, 'keep', old), (2, 'unknown', now), (3, 'delete', now)]
+                if state['mode'] == 'reactivated':
+                    events.append((4, 'delete', '2026-12-02T12:00:00Z'))
+                ready = len(state['uploads']) == 2
+                page = [{'id': key, 'uri': uri + name, 'at': timestamp, 'kind': 'item', 'origin': 'board'}
+                        for key, name, timestamp in events if key > after and ready]
+                return handler.send(200, {'deletes': page[:2], 'next': str(page[1]['id']) if len(page) > 2 else None})
+            return get(handler)
+
+        def write(handler):
+            if handler.path == '/_media/mode':
+                state['mode'] = handler.raw_body().decode()
+                return handler.send(204, b'')
+            if args.correction and handler.path == route + '/corrections/decide':
+                assert handler.headers['Idempotency-Key']
+                state['decisions'].append(handler.body())
+                return handler.send(200, {'items': [{'id': 1, 'result': 'done'}]})
+            if args.phone and handler.path == '/demo/api/hm/photo-sync/bin':
+                body = handler.body()
+                state['bins'].append({'body': body, 'key': handler.headers['Idempotency-Key'],
+                                      'revision': handler.headers['X-HM-Board']})
+                items = [{'uri': item['uri'], 'result': 'binned', 'expires': '2027-01-05T00:00:00Z'} for item in body['items']]
+                return handler.send(200, {'items': items})
+            if args.cleanup and handler.path == '/demo/api/hm/photo-sync/bin/restore':
+                assert handler.body()['uris'] == [uri + 'binned']
+                state['restored'] = True
+                return handler.send(200, {'items': [{'uri': uri + 'binned', 'result': 'restored'}]})
+            if args.cleanup and handler.path == '/demo/api/hm/photo-sync/proof':
+                requested = handler.body()['items']
+                state['proofs'].append(requested)
+                results = []
+                for item in requested:
+                    name = item['uri'].rsplit('/', 1)[-1]
+                    proven = state['digests'].get(name) == item['sha256']
+                    status = 'binned' if name == 'binned' else 'live' if proven else 'mismatch'
+                    at = '2099-12-01T10:00:00Z' if name == 'recent' else '2026-10-01T10:00:00Z'
+                    results.append(dict(item, state=status, part='original' if status == 'live' else None,
+                                        delivered=at if status == 'live' else None))
+                return handler.send(200, {'items': results})
+            if handler.path == '/_hmc/api/ingest':
+                parts = mock.form_parts(handler.headers.get('Content-Type', ''), handler.raw_body())
+                filename = parts['file'].get_filename()
+                name = filename.split('-', 1)[1].split('.', 1)[0].lower()
+                state['uploads'].append(filename)
+                digest = hashlib.sha256(parts['file'].get_payload(decode=True) or b'').hexdigest()
+                state['digests'][name] = digest
+                receipt = {'id': len(state['uploads']), 'app': 'hmfoto', 'uri': uri + name, 'at': 1,
+                           'sha256': digest, 'filename': filename, 'via': 'upload', 'result': 'delivered', 'detail': ''}
+                if args.cleanup:
+                    mock.HMC_RECEIPTS.append(dict(receipt, owner='alice', parent=None, label=None, hint=None,
+                                                  source=None, bytes=None, recovers=None))
+                return handler.send(200, {'receipts': [receipt]})
+            return post(handler)
+
+        def update(handler):
+            if args.cleanup and handler.path.startswith('/_hmc/api/sync-board/devices/'):
+                body = handler.body()
+                state['reports'].append(body)
+                return handler.send(200, {'device': handler.path.rsplit('/', 1)[-1], **body})
+            return put(handler)
+
+        def remove(handler):
+            parsed = urlsplit(handler.path)
+            if args.gallery and parsed.path.startswith('/demo/api/v1/photos/'):
+                name = parsed.path.rsplit('/', 1)[-1]
+                device = parse_qs(parsed.query).get('device') == ['true']
+                state['archiveDeletes'].append({'id': name, 'device': device})
+                if device:
+                    if not state['intents']:
+                        state['intents'].append({'id': 1, 'uri': uri + 'pending', 'created': now})
+                    state['intents'].append({'id': len(state['intents']) + 1, 'uri': uri + name, 'created': now})
+                return handler.send(204, b'')
+            return delete(handler)
+        mock.H.do_GET, mock.H.do_POST, mock.H.do_PUT, mock.H.do_DELETE = read, write, update, remove
+
+    try:
+        run('xcrun', 'simctl', 'boot', device)
+        run('xcrun', 'simctl', 'bootstatus', device, '-b')
+        for path in (app, runner):
+            run('xcrun', 'simctl', 'install', device, str(path))
+        for bundle in (APP, runner_id):
+            run('xcrun', 'simctl', 'privacy', device, 'grant', 'photos', bundle)
+        photos = (('Correction',) if args.correction else ('Eligible', 'Favorite', 'Recent', 'Binned') if args.cleanup else
+                  ('Keep', 'Detail', 'One', 'Two', 'Pending') if args.gallery else ('Keep', 'Delete', 'Unknown') if args.phone else ('Keep', 'Delete'))
+        for index, name in enumerate(photos):
+            path = output / f'Invented-{name}.png'
+            path.write_bytes(fixture['png'](80, 80, 50 + index))
+            run('xcrun', 'simctl', 'addmedia', device, str(path))
+        check = ('testCorrectionEditsOriginalAndRevertsWithoutUploading' if args.correction else 'testAutomaticCleanupUsesAgeLiveProofAndPhotosConfirmation' if args.cleanup else
+                 'testGalleryOffersBothDeleteActionsAndConfirmsOnlySelectedOriginals' if args.gallery else
+                 'testDeviceDeleteReviewsBurstAndBinsOnlyExactOriginal' if args.phone
+                 else 'testBoardDeleteChecksCurrentPolicyAndConfirmsExactlyOnePhoto')
+        with fixture['start'](ROOT, output, 'three', configure=configure) as (origin, _):
+            target.setdefault('TestingEnvironmentVariables', {})['HM_MEDIA_PORT'] = origin.rsplit(':', 1)[1]
+            xctestrun = output / 'delete.xctestrun'
+            xctestrun.write_bytes(plistlib.dumps(config))
+            with (output / 'test.log').open('w') as log:
+                result = subprocess.run(['xcodebuild', 'test-without-building', '-xctestrun', str(xctestrun),
+                                         '-destination', 'id=' + device, '-parallel-testing-enabled', 'NO', '-collect-test-diagnostics', 'never',
+                                         '-only-testing:HMobilePinchUITests/MediaCleanupChecks/' + check,
+                                         '-resultBundlePath', str(output / 'delete.xcresult')], stdout=log, stderr=subprocess.STDOUT, timeout=360)
+        if args.correction:
+            oracle = (state['uploads'] == ['Invented-Correction.png']
+                      and state['decisions'] == [{'decisions': [{'id': 1, 'decision': 'accept'}]}]
+                      and state['previews'] == ['before', 'after'] and state['versions'] == 1)
+        elif args.cleanup:
+            checks = state['proofs']
+            report_run = state['reports'][-1].get('last_run', {}) if state['reports'] else {}
+            oracle = (len(checks) == 2 and len(checks[-1]) == 1 and
+                      checks[-1][0]['uri'] == 'hm://hmfoto/photograph/eligible'
+                      and report_run.get('freed') == 1 and report_run.get('freed_bytes', 0) > 0
+                      and sum(r.get('last_run', {}).get('uploaded', 0) for r in state['reports']) == 4 and state['restored'])
+        elif args.gallery:
+            deletes = state['archiveDeletes']
+            oracle = (deletes[:2] == [{'id': 'keep', 'device': False}, {'id': 'detail', 'device': True}]
+                      and len(deletes) == 4 and {entry['id'] for entry in deletes[2:] if entry['device']} == {'one', 'two'}
+                      and bool(state['explicitReads']))
+        elif args.phone:
+            binned = state['bins'][0] if len(state['bins']) == 1 else {}
+            items = binned.get('body', {}).get('items', [])
+            oracle = (binned.get('revision') == '1' and binned.get('key') and len(items) == 1
+                      and items[0]['uri'] == 'hm://hmfoto/photograph/delete'
+                      and items[0]['sha256'] == state['digests'].get('delete')
+                      and binned['body']['confirmed'] is True)
+        else:
+            oracle = ('off' in state['boardReads'] and {'mode': 'active', 'after': 2} in state['walks']
+                      and {'mode': 'reactivated', 'after': 3} in state['walks'])
+        report['passed'] = result.returncode == 0 and len(state['uploads']) == (1 if args.correction else 4 if args.cleanup else 5 if args.gallery else 2) and bool(oracle)
+    finally:
+        report['requests'] = state
+        (output / 'report.json').write_text(json.dumps(report, indent=2) + '\n')
+        subprocess.run(['xcrun', 'simctl', 'shutdown', device], capture_output=True)
+    print(json.dumps({'passed': report['passed']}))
+    return 0 if report['passed'] else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

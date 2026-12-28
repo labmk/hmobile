@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Home's first frame has its icons: a second start draws them although HMC answers for none of them."""
+import argparse, json, os, pathlib, runpy, subprocess, threading, time
+from urllib.parse import urlsplit
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+DEVICE = os.environ.get('HM_PROBE_DEVICE', 'EFCF49F6-4A74-422E-B934-E97F234238B9')
+APP = 'com.arzumani.hmobile'
+COLORS = ['c0392b', '2980b9', '27ae60', '8e44ad', 'd35400', '16a085', '2c3e50', 'f39c12', '7f8c8d']
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--runner', type=pathlib.Path, required=True); p.add_argument('--output', type=pathlib.Path, required=True)
+    args = p.parse_args(); out = args.output.resolve(); out.mkdir()
+    # held: icons wait until the end. changed: the first icon is drawn in another colour at the same address.
+    state = {'held': False, 'changed': False, 'asked': 0}; release = threading.Event()
+    def configure(mock):
+        original = mock.H.do_GET
+        def get(h):
+            path = urlsplit(h.path).path
+            if path == '/_hmc/api/apps':
+                if not h.identity(): return h.send(401, {'error': 'unauthenticated'})
+                apps = [dict(app=f'app{i}', name=f'HMApp{i}', version='0.00.1', base_path=f'/app{i}', icon=f'/icons/{i}.svg', health='healthz', default=False) for i in range(len(COLORS))]
+                return h.send(200, dict(contract='2.0', apps=apps, links=[], me=dict(handle='alice', display='Alice', is_admin=False), hmc=dict(version='0.00.1'), home=dict(order=[], default=None)))
+            if path.startswith('/icons/'):
+                state['asked'] += 1
+                if state['held']: release.wait(40)
+                i = int(path.split('/')[2].split('.')[0]); color = 'ffffff' if state['changed'] and i == 0 else COLORS[i]
+                body = f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect width="10" height="10" fill="#{color}"/></svg>'.encode()
+                try:
+                    h.send_response(200); h.send_header('Content-Type', 'image/svg+xml'); h.send_header('Cache-Control', 'no-cache'); h.send_header('Content-Length', str(len(body))); h.end_headers(); h.wfile.write(body)
+                except OSError: pass
+                return
+            return original(h)
+        mock.H.do_GET = get
+    def sim(*a, **k): return subprocess.run(['xcrun', 'simctl', *a], check=k.get('check', True), capture_output=True, text=True).stdout
+    def colors(name):
+        """The icon colours on screen, from a screenshot."""
+        shot = out / (name + '.png'); sim('io', DEVICE, 'screenshot', str(shot))
+        flat = out / (name + '.bmp'); subprocess.run(['sips', '-Z', '600', '-m', '/System/Library/ColorSync/Profiles/sRGB Profile.icc', '-s', 'format', 'bmp', str(shot), '--out', str(flat)], check=True, capture_output=True)
+        raw = flat.read_bytes(); start = int.from_bytes(raw[10:14], 'little'); step = int.from_bytes(raw[28:30], 'little') // 8; found = {}
+        for at in range(start, len(raw) - step, step):
+            b, g, r = raw[at:at + 3]
+            for c in COLORS:
+                if max(abs(r - int(c[:2], 16)), abs(g - int(c[2:4], 16)), abs(b - int(c[4:], 16))) < 9: found[c] = found.get(c, 0) + 1
+        flat.unlink(); return {c for c, n in found.items() if n > 300}
+    def until(name, wanted, seconds):
+        end = time.monotonic() + seconds; seen = None
+        while time.monotonic() < end:
+            seen = colors(name)
+            if seen == wanted: return True
+            time.sleep(.3)
+        return False
+    start = runpy.run_path(str(ROOT / 'scripts/pinch-fixture.py'))['start']; cases = {}
+    with start(ROOT, out, 'three', configure=configure) as (origin, _):
+        sim('uninstall', DEVICE, APP, check=False)
+        sim('install', DEVICE, str(args.runner.resolve() / 'Build/Products/Debug-iphonesimulator/HMobile.app')); sim('privacy', DEVICE, 'revoke', 'photos', APP)
+        run = ['launch', '--terminate-running-process', DEVICE, APP, '-hmPinchProbe', '-hmcOrigin', origin, '-hmSignIn', 'alice:alice-pass']
+        try:
+            sim(*run); cases['firstStart'] = until('first', set(COLORS), 30)
+            state['held'] = True; before = state['asked']
+            sim(*run); cases['startWithoutAnswer'] = until('second', set(COLORS), 12)
+            cases['askedAgain'] = state['asked'] > before
+            state.update(held=False, changed=True); release.set()
+            sim(*run); cases['changedIcon'] = until('changed', set(COLORS[1:]), 20)
+        finally:
+            release.set(); sim('terminate', DEVICE, APP, check=False)
+    git = lambda *a: subprocess.check_output(['git', *a], cwd=ROOT, text=True).strip()
+    report = dict(revision=git('rev-parse', 'HEAD'), dirty=bool(git('status', '--porcelain')), cases=cases)
+    report['passed'] = not report['dirty'] and len(cases) == 4 and all(cases.values())
+    (out / 'report.json').write_text(json.dumps(report, indent=1)); print(json.dumps(report)); return 0 if report['passed'] else 1
+if __name__ == '__main__': raise SystemExit(main())

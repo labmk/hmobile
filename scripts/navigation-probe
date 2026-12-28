@@ -1,0 +1,81 @@
+#!/usr/bin/env python3
+"""Local simulator acceptance for #110. Keep screenshots and XCTest logs outside the repo."""
+import argparse
+import contextlib
+import json
+import pathlib
+import plistlib
+import runpy
+import shutil
+import subprocess
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+pinch = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
+command, digest = pinch["command"], pinch["digest"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=pathlib.Path, required=True)
+    parser.add_argument("--runner", type=pathlib.Path, required=True)
+    parser.add_argument("--device", default=pinch["DEFAULT_DEVICE"])
+    parser.add_argument("source", choices=["fixture", "live"])
+    args = parser.parse_args()
+    out = args.output.resolve()
+    if out.exists() or ROOT == out or ROOT in out.parents:
+        raise RuntimeError("choose a new local evidence directory outside the checkout")
+    out.mkdir(parents=True)
+    if command(["git", "status", "--porcelain"]).stdout.strip():
+        raise RuntimeError("commit the tested source before recording acceptance")
+    revision = command(["git", "rev-parse", "HEAD"]).stdout.decode().strip()
+    pages = {
+        "/demo/": '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Navigation page one</title><h1>Navigation page one</h1><p><a href="/demo/edge-two">Second navigation page</a></p>',
+        "/demo/edge-two": '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Navigation page two</title><h1>Navigation page two</h1><p><a href="/demo/edge-three">Third navigation page</a></p>',
+        "/demo/edge-three": '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Navigation page three</title><h1>Navigation page three</h1>',
+    }
+    start = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))["start"]
+    fixture = start(ROOT, out, "three", pages=pages) if args.source == "fixture" else contextlib.nullcontext(None)
+    with fixture as service:
+        products = out / "Products"
+        shutil.copytree(args.runner / "Build/Products", products)
+        originals = list(products.glob("HMobilePinch_*.xctestrun"))
+        if len(originals) != 1:
+            raise RuntimeError("expected one built UI runner")
+        config = pinch["expand_testroot"](plistlib.loads(originals[0].read_bytes()), products)
+        targets = list(pinch["xctestrun_targets"](config))
+        if len(targets) != 1:
+            raise RuntimeError("expected one UI target")
+        if service:
+            targets[0].setdefault("TestingEnvironmentVariables", {})["HM_NAV_PORT"] = service[0].rsplit(":", 1)[1]
+        app = products / "Debug-iphonesimulator/HMobile.app"
+        targets[0]["UITargetAppPath"] = str(app)
+        configpath = out / "navigation.xctestrun"
+        configpath.write_bytes(plistlib.dumps(config))
+        command(["xcrun", "simctl", "uninstall", args.device, "com.arzumani.hmobile"], check=False)
+        command(["xcrun", "simctl", "install", args.device, str(app)])
+        command(["xcrun", "simctl", "privacy", args.device, "revoke", "photos", "com.arzumani.hmobile"])
+        method = "testFixtureNativeAndWebHistory" if service else "testLiveNativeRoots"
+        result = command(["xcodebuild", "test-without-building", "-xctestrun", str(configpath),
+            "-destination", "platform=iOS Simulator,id=" + args.device, "-parallel-testing-enabled", "NO",
+            "-collect-test-diagnostics", "never", "-test-timeouts-enabled", "YES",
+            "-default-test-execution-time-allowance", "900", "-maximum-test-execution-time-allowance", "900",
+            "-only-testing:HMobilePinchUITests/NavigationGestureChecks/" + method,
+            "-resultBundlePath", str(out / "navigation.xcresult")], log=out / "test.log", check=False, timeout=1020)
+        metrics = [json.loads(line.split("HM_NAV_METRICS ", 1)[1]) for line in (out / "test.log").read_text(errors="replace").splitlines() if "HM_NAV_METRICS " in line]
+        report = metrics[0] if len(metrics) == 1 else {"cases": [], "error": "missing_metrics"}
+        report.update(revision=revision, xcodebuildExitCode=result.returncode,
+                      appSHA256=digest(app / "HMobile"),
+                      appCodeSHA256=digest(app / "HMobile.debug.dylib"))
+        expected = ({"native.cancelStays", "native.detailCancelStays", "native.detailOneLevel", "native.detailBackButton", "native.rootThenHome", "native.homeEdgeNoOp", "native.markHome",
+                     "web.cancelKeepsHistory", "web.thirdToSecond", "web.secondToFirst", "web.rootHome", "web.markHomeWithHistory", "web.pooledHistoryFirst", "web.pooledRootHome"}
+                    if service else {"native." + app + "." + action for app in ["HMFoto", "HMTree", "HMBI"] for action in ["loaded", "edgeHome"]}
+                    | {"native.treePan", "native.mapPan", "native.calendarLongPress", "native.calendarCancel"})
+        report["passed"] = (result.returncode == 0 and len(report["cases"]) == len(expected) and
+                            {r["case"] for r in report["cases"]} == expected and all(r["passed"] for r in report["cases"]))
+        (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+        print(json.dumps({"passed": report["passed"], "report": str(out / "report.json"), "cases": report["cases"]}))
+        return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
