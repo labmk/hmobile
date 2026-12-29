@@ -6,7 +6,7 @@ final class MemeChecks: XCTestCase {
     @MainActor private func open() -> XCUIApplication {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
-        app.launchArguments = ["-hmPinchProbe", "-hmPinchGalleryKey", "grid.hmeme.meme",
+        app.launchArguments = ["-hmPinchProbe", "-hmPinchGalleryKey", ProcessInfo.processInfo.environment["HM_MEME_CARRIED"] == "1" ? "grid.demo.meme" : "grid.hmeme.meme",
             "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_PHOTO_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()
@@ -107,6 +107,39 @@ final class MemeChecks: XCTestCase {
         random(app).tap(); XCTAssertTrue(dice.waitForExistence(timeout: 5)); memes(app).tap()
         XCTAssertTrue(app.buttons["photo-search"].waitForExistence(timeout: 5))
         XCTAssertFalse(field.exists)
+    }
+
+    @MainActor func testCarriedOnlineHeartStaysInPlace() {
+        let app = open(); defer { app.terminate() }
+        random(app).tap()
+        let heart = app.buttons["random-favorite"]
+        XCTAssertTrue(heart.waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(heart.value as? String, "On")
+        let controls = ["random-favorite", "random-dice", "random-share", "photo-tools"].map { app.buttons[$0] }
+        XCTAssertTrue(controls.allSatisfy(\.isHittable))
+        let frames = controls.map(\.frame)
+        let tap = heart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        // Record a screen coordinate so the second tap cannot follow a moving element.
+        let point = tap.screenPoint
+        let samePoint = app.coordinate(withNormalizedOffset: .zero).withOffset(CGVector(
+            dx: point.x - app.frame.minX, dy: point.y - app.frame.minY))
+        func stationary() {
+            XCTAssertFalse(app.descendants(matching: .any)["hm.carried.pending"].firstMatch.exists)
+            XCTAssertFalse(app.buttons["hm.carried.sync"].exists)
+            for (control, frame) in zip(controls, frames) {
+                XCTAssertEqual(control.frame.midX, frame.midX, accuracy: 1)
+                XCTAssertEqual(control.frame.midY, frame.midY, accuracy: 1)
+            }
+        }
+        samePoint.tap()
+        stationary()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == 'Off'"), object: heart)], timeout: 8), .completed)
+        stationary()
+        samePoint.tap()
+        XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "value == 'On'"), object: heart)], timeout: 8), .completed)
+        stationary()
     }
 
     @MainActor func testFiltersReachTheDice() {

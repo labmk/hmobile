@@ -662,7 +662,14 @@ private actor SharedCaseRunner {
             let actions: [JSONValue] = e.actions.map {
                 .object(["id": .string($0.id), "label": .string($0.label.text(in: language)), "method": .string($0.method),
                          "when": (try? $0.when.map(Self.encode)) ?? .null, "scope": $0.onItem ? "item" : $0.many ? "many" : "entity",
-                         "form": .array($0.form.map { .string($0.key) })])
+                         "form": .array($0.form.map { .string($0.key) }),
+                         "input_text": .array($0.form.map { field in
+                            .object(["key": .string(field.key), "label": .string(field.label(in: language)),
+                                     "help": j(field.help(in: language)), "choices": .object(
+                                        Dictionary(uniqueKeysWithValues: (field.choices ?? []).map {
+                                            ($0, .string(field.choiceLabel($0, in: language)))
+                                        }))])
+                         })])
             }
             let filters: [JSONValue] = (e.list.filters ?? []).map { filter in
                 let field = e.fields.first { $0.key == filter.key }

@@ -2,13 +2,14 @@ import XCTest
 
 /// `scripts/finance-probe`: HMFin's Accounts and Investments with invented accounts.
 final class FinanceChecks: XCTestCase {
-    @MainActor private func start(_ user: String, language: String, large: Bool = false) throws -> XCUIApplication {
+    @MainActor private func start(_ user: String, language: String, large: Bool = false, region: String? = nil) throws -> XCUIApplication {
         continueAfterFailure = false
         let port = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_FINANCE_PORT"])
         let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + port, "-hmSignIn", user + ":" + user + "-pass",
                                "-AppleLanguages", "(" + language + ")", "-hmLanguage", language]
             + (large ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : [])
+            + (region.map { ["-AppleLocale", $0] } ?? [])
         app.launch()
         let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.element(boundBy: 0)
         if deny.waitForExistence(timeout: 3) { deny.tap() }
@@ -155,6 +156,24 @@ final class FinanceChecks: XCTestCase {
         write("price", "120,5", app); capture("price-form", app); any("hm.fin.form.add", app).tap()
         XCTAssertTrue(any("hm.fin.form.add", app).waitForNonExistence(timeout: 10))
         top(app); says("120,50", app)
+    }
+
+    @MainActor func testEuropeanAmountsAndRecordedValue() throws {
+        let app = try start("formats", language: "en", region: "en_US")
+        defer { app.terminate() }
+        let chart = any("hm.fin.lines", app)
+        XCTAssertTrue(chart.waitForExistence(timeout: 20), app.debugDescription)
+        func amount(_ expected: String) {
+            let text = (chart.value as? String ?? "").replacingOccurrences(of: "\u{00a0}", with: " ")
+            XCTAssertTrue(text.contains(expected + " €"), text)
+        }
+        amount("10.112,34")
+        app.buttons["photo-section-invest"].tap()
+        says("A line can stay flat until a newer price is recorded.", app)
+        amount("10.112,34")
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.5)).tap()
+        amount("6.624,66")
+        capture("recorded-value", app)
     }
 
     /// hmobile#510: at the largest text an amount stood beside its name and broke inside the number. Looked at in the

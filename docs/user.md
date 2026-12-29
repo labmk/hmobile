@@ -269,8 +269,8 @@ draws words on a picture on the phone, then saves a PNG. Saving a template and t
 - Chips choose accounts. They are kept for you by HMFin and shared with the web.
 - Tap or slide on a chart for a line and a box; In and Out open those bookings. Bars per month up to 24 months,
   per quarter up to 60, per year beyond.
-- Amounts are never converted. Charts draw euro lines only. Figures are live and not carried; offline the page
-  says so, except carried months, watched notes and documents.
+- Amounts keep the source currency and use European separators. Charts draw euro lines only. Invest can stay flat until a newer price is recorded.
+- Figures are live. Carried months, watched notes and documents can open offline.
 - Needs HMFin with the new figure routes; older ones keep the lists they serve. Plan, Taxes, Search and document
   review stay on the web.
 

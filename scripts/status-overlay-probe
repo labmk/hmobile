@@ -22,7 +22,7 @@ def palette_ratios():
     return ratios
 
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--appearance',choices=['light','dark'],default='light');p.add_argument('--paper-only',action='store_true');args=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--appearance',choices=['light','dark'],default='light');selection=p.add_mutually_exclusive_group();selection.add_argument('--paper-only',action='store_true');selection.add_argument('--member-only',action='store_true');args=p.parse_args()
     ratios=palette_ratios()
     out=args.output.resolve();out.mkdir();state={};cases=[];gate=threading.Event();writes=[]
     def configure(mock):
@@ -40,7 +40,7 @@ def main():
                 action=path.rsplit('/',1)[-1]
                 if action=='reset':
                     if state:cases.append(dict(state))
-                    state.clear();state.update(mode=q['mode'][0],homeReads=0);gate.clear()
+                    state.clear();state.update(mode=q['mode'][0],homeReads=0,memberBadgeReads=0);gate.clear()
                 elif action=='release':gate.set()
                 elif action=='arm':state['beforeRetry']=state['homeReads'];state['armed']=True
                 return handler.send(200,dict(state))
@@ -49,6 +49,14 @@ def main():
                 if state['mode']=='blocked':
                     if not state.get('armed'):return handler.send(500,{'error':'invented non-transient refusal'})
                     gate.wait(15)
+            if path=='/_hmc/api/badges' and state['mode']=='member':
+                assert (handler.identity() or {}).get('sub') == 'bob' and not mock.hmc_is_admin('bob')
+                state['memberBadgeReads'] += 1
+                snapshot=mock.hmc_badges('bob')
+                snapshot.update(complete=False,total=0)
+                for row in snapshot['apps']:
+                    row.update(state='failed',incoming=None,count=0,as_of=None)
+                return handler.send(200,snapshot)
             if path=='/_hmc/api/attention' and mock.hmc_is_admin((handler.identity() or {}).get('sub','')):
                 if state['mode']=='unavailable':return handler.send(501,{'error':'invented unsupported attention'})
                 count=0 if state['mode']=='zero' else 3
@@ -74,14 +82,16 @@ def main():
         subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',args.appearance],check=True)
         for cmd in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:
             subprocess.run(['xcrun','simctl']+cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=cmd[0]!='uninstall')
+        test = ('/testPaperHomeControlsAndNavigation' if args.paper_only else
+                '/testMemberOnlySeesConnectionWhenCountsAreUnavailable' if args.member_only else '')
         with (out/'test.log').open('w') as log:
-            result=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/StatusOverlayChecks'+('/testPaperHomeControlsAndNavigation' if args.paper_only else ''),'-resultBundlePath',str(out/'status.xcresult')],stdout=log,stderr=subprocess.STDOUT)
+            result=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/StatusOverlayChecks'+test,'-resultBundlePath',str(out/'status.xcresult')],stdout=log,stderr=subprocess.STDOUT)
         gate.set();cases.append(dict(state));tests=dict(re.findall(r"Test Case '-\[HMobilePinchUITests.StatusOverlayChecks (\w+)\]' (passed|failed)",(out/'test.log').read_text()))
         report=dict(contrast=ratios,revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),dirty=bool(subprocess.check_output(['git','status','--porcelain'],cwd=ROOT).strip()),appSHA256=hashlib.sha256((products/'Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib').read_bytes()).hexdigest(),cases=tests,scenarios=cases,writes=writes,exitCode=result.returncode,appearance=args.appearance)
         retry_ok = any(c['mode']=='blocked' and c.get('beforeRetry') is not None and c['homeReads']==c['beforeRetry']+1 for c in cases)
         report['passed'] = (not report['dirty'] and result.returncode == 0 and not writes
-                            and len(tests) == (1 if args.paper_only else 6)
+                            and len(tests) == (1 if test else 7)
                             and all(v == 'passed' for v in tests.values())
-                            and (args.paper_only or retry_ok))
+                            and (bool(test) or retry_ok))
         (out/'report.json').write_text(json.dumps(report,indent=2)+'\n');print(json.dumps(report));subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',savedAppearance],check=True);return 0 if report['passed'] else 1
 if __name__=='__main__':raise SystemExit(main())

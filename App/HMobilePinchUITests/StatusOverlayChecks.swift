@@ -17,10 +17,7 @@ final class StatusOverlayChecks: XCTestCase {
         XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: NSPredicate(format: "value != 'loading'"), object: light)], timeout: 10), .completed)
         guard popover else { return app }
         light.tap()
-        // The popover's title is the light's own status ("HMC connected", "HMC not answering", ...),
-        // which each case checks; opening is proven by its rows (hmobile#199: the fixed title
-        // "HMC needs attention" was true only for a yellow light).
-        XCTAssertTrue(app.descendants(matching: .any)["hm.status.attention"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
+        XCTAssertTrue(app.descendants(matching: .any)["hm.status.connection"].firstMatch.waitForExistence(timeout: 5), app.debugDescription)
         return app
     }
     @MainActor private func rows(_ app: XCUIApplication) -> (XCUIElement, XCUIElement) {
@@ -64,14 +61,22 @@ final class StatusOverlayChecks: XCTestCase {
         XCTAssertFalse(app.staticTexts["HMC needs attention"].exists)
     }
     @MainActor func testZeroHistoryAndUnavailableRemainHonest() {
-        for mode in ["zero", "unavailable", "member"] {
-            let app = open(mode, user: mode == "member" ? "bob" : "alice")
+        for mode in ["zero", "unavailable"] {
+            let app = open(mode)
             let (attention, connection) = rows(app)
             XCTAssertEqual(attention.label, mode == "zero" ? "Needs attention: 0" : "Needs attention: Unavailable")
             XCTAssertEqual(attention.elementType, mode == "zero" ? .button : .staticText)
             XCTAssertEqual(connection.label, "Connection: OK")
             app.terminate()
         }
+    }
+    @MainActor func testMemberOnlySeesConnectionWhenCountsAreUnavailable() {
+        let app = open("member", user: "bob"); defer { app.terminate() }
+        XCTAssertEqual(app.staticTexts["hm.status.connection"].label, "Connection: OK")
+        XCTAssertFalse(app.descendants(matching: .any)["hm.status.attention"].firstMatch.exists)
+        XCTAssertFalse(app.staticTexts["hm.status.badge-total"].exists)
+        XCTAssertFalse(app.staticTexts["App and HMC waiting count unavailable"].exists)
+        XCTAssertGreaterThan(control("stats")["memberBadgeReads"] as? Int ?? 0, 0)
     }
     @MainActor func testFailedConnectionRetriesOnceAndRecovers() {
         let app = open("blocked"); defer { app.terminate() }

@@ -13,7 +13,7 @@ args = parser.parse_args()
 out = args.output.resolve(); out.mkdir()
 products = args.products.resolve()
 fixture = runpy.run_path(str(root/'scripts/pinch-fixture.py')); helpers = runpy.run_path(str(root/'scripts/pinch-probe'))
-CHECKS = {'testAccounts', 'testAmountsAtTheLargestText', 'testInvestmentsInGerman', 'testOlderServerKeepsTheLists', 'testSearchAfterTheSignInEnded'}
+CHECKS = {'testAccounts', 'testEuropeanAmountsAndRecordedValue', 'testAmountsAtTheLargestText', 'testInvestmentsInGerman', 'testOlderServerKeepsTheLists', 'testSearchAfterTheSignInEnded'}
 writes, asked, faults, pages, forms = [], [], [], [], []
 # The shape of hmkit ui/bars.py, drawn by a script a moment late as HMTree's: the search is in the page's own header, which the app hides.
 SEARCH = '''<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><template><header class="top"><div class="toprow">
@@ -92,7 +92,7 @@ def portfolio(w, only):
 def configure(mock):
     mock.DEMO_VIEWS.clear(); mock.DEMO_VIEWS.update(copy.deepcopy(VIEWS)); mock.DEMO_PATHS.clear()
     mock.DEMO_CONTRACT.update(app='hmfin', name='HMFin', entities=['month', 'txn', 'document', 'watch']); mock.DEMO_CONTRACT.pop('sync', None)
-    for user in ['german', 'older']:
+    for user in ['german', 'older', 'formats']:
         mock.HMC_PEOPLE[user] = dict(mock.HMC_PEOPLE['alice'], handle=user, display='Invented ' + user); mock.USERS[user] = user + '-pass'
     apps = mock.hmc_apps
     mock.hmc_apps = lambda sub: [{**row, 'product': 'hmfin'} for row in apps(sub)]
@@ -123,7 +123,14 @@ def configure(mock):
         if path in CHIPS: return handler.send(200, {'accounts': w['chips'][path], 'since': 2015})
         if method == 'PUT' and '/'.join(parts[:-1]) in CHIPS:
             chip = next(c for c in w['chips']['/'.join(parts[:-1])] if c['id'] == int(parts[-1])); chip['shown'] = body['shown']; return handler.send(200, chip)
-        if parts[:2] == ['api', 'series'] and only is not None: return handler.send(200, series(parts[2], dt.date.fromisoformat(q['from']), dt.date.fromisoformat(q['to']), only))
+        if parts[:2] == ['api', 'series'] and only is not None:
+            lo, hi = dt.date.fromisoformat(q['from']), dt.date.fromisoformat(q['to'])
+            chart = series(parts[2], lo, hi, only)
+            if user == 'formats' and parts[2] in ('balance', 'value'):
+                points = [[lo.isoformat(), 1011234]] if parts[2] == 'balance' else [
+                    [lo.isoformat(), 662466], [(hi - dt.timedelta(days=1)).isoformat(), 1011234]]
+                chart['lines'] = [{'key': 'invented', 'account': only[0], 'currency': 'EUR', 'points': points, 'gaps': []}]
+            return handler.send(200, chart)
         if path == 'api/attention': return handler.send(200, {'items': [{'id': 'reminder:1', 'text': 'Invented reminder: check the plan', 'url': None},
             {'id': 'short:1', 'text': 'Invented World: a buy is missing', 'url': 'portfolio#statements'}]})
         if path == 'api/trends/completeness':
@@ -178,7 +185,7 @@ def did(user): return [(w['method'], w['path'], {k: v for k, v in w['body'].item
 trade = {'kind': 'buy', 'isin': 'US0378331005', 'account_id': 7, 'name': 'Invented World', 'quantity': '2.5', 'amount_cents': 123456, 'fee_cents': 150}
 exact = (did('alice') == [('PUT', 'api/trends/accounts/2', {'shown': False}), ('PUT', 'api/trends/accounts/1', {'shown': False}), ('PUT', 'api/trends/accounts/1', {'shown': True})]
          and did('german') == [('POST', 'api/portfolio/prices/fetch', {}), ('POST', 'api/portfolio/trades', trade), ('DELETE', 'api/portfolio/trades/9', {}),
-                               ('POST', 'api/portfolio/prices', {'security': 1, 'price': '120.5'})] and not did('older'))
+                               ('POST', 'api/portfolio/prices', {'security': 1, 'price': '120.5'})] and not did('older') and not did('formats'))
 def was(user, path, **q): return any(a['user'] == user and a['path'] == path and all(a['query'].get(k) == v for k, v in q.items()) for a in asked)
 lo, hi, month = f'{add(TODAY, -11):%Y-%m}', f'{TODAY:%Y-%m}', TODAY.replace(day=1)
 requests = {'defaultRange': was('alice', 'api/series/balance', **{'from': lo + '-01', 'to': TODAY.isoformat(), 'accounts': '1,2'}),
@@ -187,7 +194,9 @@ requests = {'defaultRange': was('alice', 'api/series/balance', **{'from': lo + '
             'groupBookings': was('alice', 'api/hm/bookings', **{'from': lo, 'to': hi, 'way': 'out', 'group': 'home', 'accounts': '1,2'}),
             'barBookings': any(a['user'] == 'alice' and a['path'] == 'api/hm/bookings' and a['query'].get('way') == 'in' and a['query']['from'] == a['query']['to'] and 'group' not in a['query'] for a in asked),
             'signInRenewed': len(pages) >= 2 and pages[1] == 'from=app' and not forms,
-            'secondPage': was('alice', 'api/hm/bookings', after='20'), 'value': was('german', 'api/series/value', accounts='7,8')}
+            'secondPage': was('alice', 'api/hm/bookings', after='20'), 'value': was('german', 'api/series/value', accounts='7,8'),
+            'formatAccounts': was('formats', 'api/series/balance', accounts='1,2'),
+            'formatValue': was('formats', 'api/series/value', accounts='7,8')}
 report = {'revision': revision, 'dirty': bool(git('status', '--porcelain')), 'cases': cases, 'exactWrites': exact, 'requests': requests, 'faults': faults, 'writes': writes,
           'appearance': args.appearance, 'testExitCode': code}
 report['passed'] = (not report['dirty'] and revision == git('rev-parse', 'HEAD') and code == 0 and set(cases) == CHECKS and all(v == 'passed' for v in cases.values())

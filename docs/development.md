@@ -79,6 +79,8 @@ server, and checks requests independently of the screen. Build the shared `HMobi
 - Gallery pinch: `scripts/pinch-fixture.py` serves invented patterned images. Run `scripts/pinch-probe --fixture five|three|whole`
   then `run HEAD --full`. `--focus fast:2:5` diagnoses one case and is never acceptance. Set both default and maximum
   XCTest time allowances for a long matrix.
+- Connection panel: `scripts/status-overlay-probe` checks that an ordinary member sees connection health when counts are unavailable.
+- HMeme heart: `scripts/media-trip-probe --app hmeme --carried-heart` checks two favourite taps at the same screen point during an online carried write.
 - Calendar: `scripts/calendar-scroll-probe` (options `--swipe-and-hold`, `--pinch`, `--tasks`, `--paging-cache Week|Month`).
 - Cost of cases: `scripts/native-test-cost --output <file> <logs>` lists elapsed XCTest cases from local logs; it
   is cost history, not acceptance.

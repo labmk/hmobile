@@ -3,7 +3,7 @@ import Foundation
 /// The contract version this SDK was built against (spec §0). Kept in step with
 /// `contract/<x.y>/` and the pin comment in Package.swift.
 public enum HMContract {
-    public static let pinned = ContractVersion(major: 2, minor: 35)
+    public static let pinned = ContractVersion(major: 2, minor: 36)
 }
 
 public struct ContractVersion: Sendable, Equatable, CustomStringConvertible {

@@ -139,6 +139,14 @@ import Testing
         #expect(Finance.price(1_012_345, locale: en) == "€101.2345"); #expect(Finance.axis(5_000_000, locale: en) == "50,000")
     }
 
+    @Test func moneyUsesTheSameEuropeanFormatAsPlan() {
+        #expect(Finance.money(1_011_234) == "10.112,34\u{00a0}€")
+        #expect(Finance.money(-662_466).contains("6.624,66\u{00a0}€"))
+        #expect(Finance.money(5, plus: true) == "+0,05\u{00a0}€")
+        #expect(Finance.price(1_012_345) == "101,2345\u{00a0}€")
+        #expect(Finance.axis(5_000_000) == "50.000")
+    }
+
     @Test func completenessPerMonth() throws {
         let c = try JSONDecoder().decode(Finance.Completeness.self, from: Data("""
         {"missing":1,"accounts":[{"id":4,"short":"House","label":"House ..12","role":"spending","years":[2024,2025],"months":{"2024-12":"ok","2025-01":"gap"}}]}
