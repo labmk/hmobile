@@ -159,7 +159,13 @@ public struct ViewAction: Sendable, Equatable, Decodable, Identifiable {
         let maxBytes: Int?
         let max: Int?
         let many: Bool?
-        enum CodingKeys: String, CodingKey { case key, type, choices, label, help, of, accepts, many, max, maxBytes = "max_bytes", defaultValue = "default" }
+        let labels: Localized?
+        let helps: Localized?
+        let choiceTexts: [String: Localized]?
+        enum CodingKeys: String, CodingKey {
+            case key, type, choices, label, help, of, accepts, many, max, labels, helps
+            case maxBytes = "max_bytes", defaultValue = "default", choiceTexts = "choices_texts"
+        }
     }
 
     public init(from d: Decoder) throws {
@@ -169,7 +175,7 @@ public struct ViewAction: Sendable, Equatable, Decodable, Identifiable {
         method = try c.decode(String.self, forKey: .method)
         path = try c.decode(String.self, forKey: .path)
         many = try c.decodeIfPresent(Bool.self, forKey: .many) ?? false
-        form = Self.inputs(try c.decodeIfPresent([Input].self, forKey: .form) ?? [])
+        form = try Self.inputs(c.decodeIfPresent([Input].self, forKey: .form) ?? [])
         prepare = try c.decodeIfPresent(String.self, forKey: .prepare)
         when = try c.decodeIfPresent([String: [String]].self, forKey: .when)
         if let prepare {
@@ -186,11 +192,22 @@ public struct ViewAction: Sendable, Equatable, Decodable, Identifiable {
         }
     }
 
-    static func inputs(_ i: [Input]) -> [Setting] {
-        i.map {
-            Setting(key: $0.key, layer: "instance", type: $0.type, choices: $0.choices, defaultValue: $0.defaultValue,
-                    ref: nil, label: $0.label, help: $0.help, group: nil, itemKind: $0.of,
-                    fileAccepts: $0.accepts, fileMaxBytes: $0.maxBytes, fileMany: $0.many, contentLineLimit: $0.max)
+    static func inputs(_ inputs: [Input]) throws -> [Setting] {
+        try inputs.map { input in
+            if (input.labels != nil && input.labels?.texts["en"] != input.label)
+                || (input.helps != nil && input.helps?.texts["en"] != input.help) {
+                throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "English text must match the plain input text"))
+            }
+            if let texts = input.choiceTexts {
+                guard input.type == .enum, Set(texts.keys).isSubset(of: Set(input.choices ?? [])) else {
+                    throw DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "Localized choices must name enum choices"))
+                }
+            }
+            return Setting(key: input.key, layer: "instance", type: input.type, choices: input.choices,
+                           defaultValue: input.defaultValue, ref: nil, label: input.label, help: input.help,
+                           group: nil, itemKind: input.of, fileAccepts: input.accepts, fileMaxBytes: input.maxBytes,
+                           fileMany: input.many, contentLineLimit: input.max, inputLabels: input.labels,
+                           inputHelps: input.helps, inputChoiceTexts: input.choiceTexts)
         }
     }
 }

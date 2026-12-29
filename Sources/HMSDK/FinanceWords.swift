@@ -10,7 +10,7 @@ extension Finance {
         case balanceEmpty, dotted, balanceWhat, groupsEmpty, buy, sell, dividend, interest, fee, fromStatement
         case fromTrade, fromHand, fromExchange, fetchNote, fetchDay, fetchBad, gainOf, priceOn, noPriceYet, noISIN
         case units, nothingHeld, notAmount, notISIN, needsUnits, needsDepot, needsName, notPrice, notQuantity
-        case valueNote, shares, noValue, value, cost, gain, unpriced, held, awards, awardsNote, vests, statements
+        case valueNote, valueHistoryNote, shares, noValue, value, cost, gain, unpriced, held, awards, awardsNote, vests, statements
         case statementLine, addsUp, addsNotUp, perYear, realised, income, taxWithheld, noTrade, trades, fromDocument
         case remove, addTrade, depot, newDepotOption, newDepot, bank, day, quantity, amount, fees, tax, addPrice
         case security, price, fetching, fetch, kind, name, add, shown, inAndOut, balances, outPerGroup, completeness
@@ -93,6 +93,7 @@ extension Finance {
             case .notPrice: ("price is a number per unit", "Der Kurs ist eine Zahl pro Stück", "Цена указывается числом за штуку")
             case .notQuantity: ("quantity is a number of units", "Die Stückzahl ist eine Zahl", "Количество должно быть числом")
             case .valueNote: ("Values use the latest statement, trade, exchange price or price you entered. Exchange prices are the last Xetra or Frankfurt trade, fetched daily.", "Die Werte beruhen auf dem neuesten Auszug, der letzten Transaktion, dem Börsenkurs oder einem Kurs, den du eingegeben hast. Börsenkurse sind der letzte Xetra- oder Frankfurt-Handel, täglich abgerufen.", "Стоимость берётся из последней выписки, сделки, биржевой цены или цены, введённой вами. Биржевые цены — это последняя сделка на Xetra или во Франкфурте, загружаются ежедневно.")
+            case .valueHistoryNote: ("Depot values use the latest prices on record at month-end and at the end of the selected range. A line can stay flat until a newer price is recorded.", "Der Depotwert basiert auf den zuletzt erfassten Kursen zum Monatsende und zum Ende des gewählten Zeitraums. Die Linie kann flach bleiben, bis ein neuerer Kurs erfasst wird.", "Стоимость портфеля рассчитана по последним известным ценам на конец месяца и на конец выбранного периода. Линия может оставаться ровной до появления более свежей цены.")
             case .shares: ("Shares", "Wertpapiere", "Ценные бумаги")
             case .noValue: ("No investment account has a value in this range.", "Kein Anlagekonto hat in diesem Zeitraum einen Wert.", "Ни у одного инвестиционного счёта нет стоимости за этот период.")
             case .value: ("Value", "Wert", "Стоимость")

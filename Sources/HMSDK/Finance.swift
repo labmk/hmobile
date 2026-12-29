@@ -341,18 +341,21 @@ public enum Finance {
         (Decimal(micro) / 1_000_000).formatted(.number.precision(.fractionLength(0...6)).locale(locale))
     }
 
-    public static func money(_ cents: Int, _ currency: String = "EUR", plus: Bool = false, locale: Locale = .current) -> String {
+    /// HMFin displays monetary figures with the same grouping and decimals in every language.
+    public static let displayLocale = Locale(identifier: "de_DE")
+
+    public static func money(_ cents: Int, _ currency: String = "EUR", plus: Bool = false, locale: Locale = displayLocale) -> String {
         let style = Decimal.FormatStyle.Currency(code: currency, locale: locale).precision(.fractionLength(2))
         return (Decimal(cents) / 100).formatted(plus ? style.sign(strategy: .always(showZero: false)) : style)
     }
 
     /// A price per unit has two to four decimals.
-    public static func price(_ e4: Int, _ currency: String = "EUR", locale: Locale = .current) -> String {
+    public static func price(_ e4: Int, _ currency: String = "EUR", locale: Locale = displayLocale) -> String {
         (Decimal(e4) / 10_000).formatted(.currency(code: currency).precision(.fractionLength(2...4)).locale(locale))
     }
 
     /// Whole euros beside a gridline.
-    public static func axis(_ cents: Int, locale: Locale = .current) -> String {
+    public static func axis(_ cents: Int, locale: Locale = displayLocale) -> String {
         (cents / 100).formatted(.number.locale(locale))
     }
 

@@ -395,6 +395,7 @@ private struct InvestmentsPage: View {
             FinanceSection(word(.value)) {
                 if let lines = board.lines {
                     FinanceLines(chart: lines, what: word(.value), lang: board.lang, cross: Bindable(board).cross)
+                    Text(word(.valueHistoryNote)).font(.footnote).foregroundStyle(Theme.muted)
                 } else { FinanceEmpty(word(.noValue)) }
                 if let names = board.portfolio?.unpriced, !names.isEmpty {
                     FinanceEmpty(word(.unpriced, ["names": names.joined(separator: ", ")]))

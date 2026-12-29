@@ -9,6 +9,8 @@ native access, search and push go through it. An app with no HMC is reached dire
   reached only through that HMC; one without it directly.
 - The SDK is built from the text contract in `contract/<x.y>/spec.md`, not from any server's code. The contract is pinned by version and hmkit commit
   (`contract/<x.y>/PIN`); the files are byte-identical to that commit. Re-pin deliberately; never follow main.
+- Views form inputs expose household-language labels, help and enum names through SDK accessors.
+  The original strings and enum values remain available to the renderer and action request.
 - Business rules stay on the server. The phone holds no passwords, only device credentials in the Keychain.
 - Content is shown in three tiers: generic native views driven by the contract (list, detail, gallery, timeline, map, search); bespoke native modules
   (tree canvas, photo gallery, trip itinerary, calendar, finance, card scan, archive, news follow); and the mounted app's own web page in a web view,
@@ -177,8 +179,8 @@ HMBI and HMTrip; the section grid is the same in every section and a section onl
   number counts.
 - Calendar: one UIScrollView holds the hours; a drag goes over days or hours, never both; all-day rows change height only at rest; the web draws the
   same strip, so a rule change belongs in both.
-- HMFin amounts are cents with sign, never converted; `accounts` is always sent (empty means none, leaving it out means all); gridlines and bars
-  follow the web's code.
+- HMFin amounts retain the currency and sign of the source. Native monetary text uses the web's European separators regardless of device region.
+  `accounts` is always sent (empty means none, leaving it out means all). The Invest chart renders the server's recorded-value steps.
 - Credentials: Keychain only; never in logs, reports or traces, which record fixed paths and outcome categories.
 - No real person's data in a repo, fixture or screenshot; probes never touch a real account's library.
 

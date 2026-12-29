@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.72.1
+
+- HMFin amounts and chart readouts use the same European separators as Plan.
+- Invest explains why a value chart can stay flat between recorded prices.
+
+## 1.72.0
+
+- The SDK reads localized action labels, help and enum names with English and plain-text fallbacks.
+
+## 1.71.1
+
+- HMeme keeps the updated heart when an online favourite is picked up by sync.
+- Simulator checks cover unavailable member counts and stable HMeme controls during online favourites.
+
 ## 1.71.0
 
 - `CONTRIBUTING.md` says what anyone can do with the project and how a change gets in.

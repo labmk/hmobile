@@ -86,7 +86,7 @@ struct FinanceMonth: View {
 
     private static func money(_ value: JSONValue?, _ currency: String) -> String? {
         guard case .number(let amount) = value else { return nil }
-        return amount.formatted(.currency(code: currency).precision(.fractionLength(2)))
+        return amount.formatted(.currency(code: currency).precision(.fractionLength(2)).locale(Finance.displayLocale))
     }
 }
 

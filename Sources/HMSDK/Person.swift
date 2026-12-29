@@ -246,6 +246,17 @@ public struct Setting: Sendable, Equatable, Decodable {
     public var fileMaxBytes: Int? = nil
     public var fileMany: Bool? = nil
     public var contentLineLimit: Int? = nil
+    // These maps come from ViewAction.Input only, not from an hm-settings document.
+    public internal(set) var inputLabels: Localized? = nil
+    public internal(set) var inputHelps: Localized? = nil
+    public internal(set) var inputChoiceTexts: [String: Localized]? = nil
+
+    public func label(in language: String) -> String { inputLabels?.text(in: language) ?? label }
+    public func help(in language: String) -> String? { inputHelps?.text(in: language) ?? help }
+    public func choiceLabel(_ value: String, in language: String) -> String {
+        inputChoiceTexts?[value]?.text(in: language) ?? choiceLabels?[value] ?? value
+    }
+
     enum CodingKeys: String, CodingKey {
         case key, layer, type, choices, ref, label, help, group, action
         case choiceLabels = "choices_labels", dependsOn = "depends_on", choicesURL = "choices_url"

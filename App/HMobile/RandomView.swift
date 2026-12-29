@@ -194,6 +194,11 @@ struct RandomView: View {
         guard let s = shown, let fresh = try? await model.client.perform(t.action, s.id, [t.field.key: .bool(!on)])
         else { return }
         model.changed[AppViewsModel.key(entity.kind, s.id)] = fresh
+        // A carried refresh clears the shared edit overlay. Keep the updated item in the dice's
+        // own batch and history so clearing the overlay cannot bring back the old heart.
+        if shown?.id == s.id { shown = fresh }
+        for index in trail.indices where trail[index].id == s.id { trail[index] = fresh }
+        for index in drawn.indices where drawn[index].id == s.id { drawn[index] = fresh }
     }
 
     /// The thumbnail at once, then the item's own picture at the view's width.

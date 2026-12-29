@@ -54,12 +54,14 @@ def main():
     p.add_argument("--output", type=pathlib.Path, required=True)
     p.add_argument("--runner", type=pathlib.Path, required=True)
     p.add_argument("--appearance", choices=["light", "dark"], default="light", help="HMTrip declared appearance")
+    p.add_argument("--carried-heart", action="store_true", help="HMeme online favorite through the carried outbox")
     p.add_argument("--large", action="store_true", help="HMeme at the largest text")
     p.add_argument("--device", default=DEVICE)
     args = p.parse_args()
+    if args.carried_heart and args.app != "hmeme": p.error("--carried-heart requires --app hmeme")
     trip_cases = ["testDarkCards"] if args.appearance == "dark" else ["testConnectedCardsAndDocumentRetry", "testCreateCancelAndLargeText", "testTimelineOnlySwitchTripAndOpenRecord"]
     out = args.output.resolve(); out.mkdir()
-    writes, reads, made = [], [], []
+    writes, reads, made, favorite_writes = [], [], [], []
     downloads = {}
     media = pathlib.Path.home() / ("Library/Developer/CoreSimulator/Devices/" + args.device + "/data/Media")
     def library():
@@ -104,6 +106,34 @@ def main():
                 "picture":"api/v1/pinchthumb/"+str(i)+".png", "file":"api/v1/pinchthumb/"+str(i)+".png",
                 "favorite":i in [1,3], "lang":"ru" if i % 2 else "en",
                 "taken":str(2026 - i // 100) + "-" + str(12 - i % 100 // 9).zfill(2) + "-01"} for i in range(1,301)]
+        if args.carried_heart:
+            # Use the demo mount and revision log, with HMeme as its product.
+            mock.DEMO_CONTRACT.update(app="demo", entities=["meme"],
+                sync={"url": "api/v1/sync", "kinds": ["meme"]})
+            row = mock.DEMO_CONTENT["meme"][0]
+            mock.DEMO_CONTENT["meme"] = [row]
+            uri = "hm://demo/meme/" + row["id"]
+            mock.sync_bump(uri)
+            apps = mock.hmc_apps
+            mock.hmc_apps = lambda sub: [{**entry, "product": "hmeme"} for entry in apps(sub)]
+            old_patch = mock.H.do_PATCH
+
+            def patch(handler):
+                if handler.path != "/demo/api/hm/items/" + row["id"]: return old_patch(handler)
+                who = handler.identity()
+                if not who: return handler.send(401, {"error": "unauthenticated"})
+                def run(body):
+                    if set(body) != {"favorite"} or type(body["favorite"]) is not bool:
+                        return 400, {"error": "expected favorite only"}
+                    # Keep the first operation in flight long enough for an outbox poll.
+                    if not favorite_writes: time.sleep(1.7)
+                    favorite_writes.append({"favorite": body["favorite"],
+                        "carried": bool(handler.headers.get("Idempotency-Key") and handler.headers.get("If-Match"))})
+                    row.update(body)
+                    mock.sync_bump(uri)
+                    return 200, row
+                return handler.sync_write(who, uri, run)
+            mock.H.do_PATCH = patch
         original_get = mock.H.do_GET
         failed_document = False
         def get(handler):
@@ -128,7 +158,7 @@ def main():
         for method in ["do_POST", "do_PATCH", "do_DELETE", "do_PUT"]:
             if hasattr(mock.H, method): setattr(mock.H, method, record_mutation(method))
         mock.H.do_GET = get
-        if args.app == "hmeme": meme_maker(mock, fixture["png"], out, writes, reads, made)
+        if args.app == "hmeme" and not args.carried_heart: meme_maker(mock, fixture["png"], out, writes, reads, made)
     fixture = runpy.run_path(str(ROOT / "scripts/pinch-fixture.py"))
     start = fixture["start"]
     helpers = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
@@ -139,6 +169,7 @@ def main():
         target = list(helpers["xctestrun_targets"](config))[0]
         environment = target.setdefault("TestingEnvironmentVariables", {})
         environment["HM_PHOTO_PORT"] = origin.rsplit(":", 1)[1]
+        if args.carried_heart: environment["HM_MEME_CARRIED"] = "1"
         if args.large: environment["HM_MEME_LARGE"] = "1"
         if args.app == "hmeme":
             subprocess.run(["xcrun", "simctl", "ui", args.device, "appearance", args.appearance], check=True)
@@ -150,6 +181,10 @@ def main():
                         ["privacy", args.device, "revoke", "photos", "com.arzumani.hmobile"]]:
             subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
         selections = ["-only-testing:HMobilePinchUITests/" + suite + "/" + case for case in trip_cases] if args.app == "hmtrip" else ["-only-testing:HMobilePinchUITests/" + suite]
+        if args.app == "hmeme":
+            test_names = ["testCarriedOnlineHeartStaysInPlace"] if args.carried_heart else [
+                "testRandomAndMemesShareOneGrid", "testFiltersReachTheDice", "testMakeAMeme"]
+            selections = ["-only-testing:HMobilePinchUITests/" + suite + "/" + case for case in test_names]
         with (out / "test.log").open("w") as log:
             result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path),
                 "-destination", "platform=iOS Simulator,id=" + args.device, "-parallel-testing-enabled", "NO",
@@ -180,6 +215,11 @@ def main():
             preserved = len(originals) == 1 and any(p.is_file() and hashlib.sha256(p.read_bytes()).hexdigest() == expected_hash for p in (media/"DCIM").rglob(originals[0]["ZFILENAME"]))
             report["storedOriginalByteIdentical"] = preserved
             correct = (len(added) == 2 and sum(row["ZKINDSUBTYPE"] == 2 and row["ZPLAYBACKSTYLE"] == 3 for row in added) == 1 and preserved)
+        elif args.carried_heart:
+            expected = {"testCarriedOnlineHeartStaysInPlace"}
+            report["favoriteWrites"] = favorite_writes
+            correct = (favorite_writes == [{"favorite": False, "carried": True}, {"favorite": True, "carried": True}]
+                and [w["path"] for w in writes] == ["/demo/api/hm/items/p1"] * 2)
         elif args.app == "hmeme":
             expected = {"testRandomAndMemesShareOneGrid", "testFiltersReachTheDice", "testMakeAMeme"}
             asked = [q for q in queries if q.get("order") == ["random"]]
