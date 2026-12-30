@@ -37,6 +37,7 @@ struct SettingsForm<Header: View, Footer: View>: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.pushNativePage) private var push
     @Environment(\.contentInputs) private var contentInputs
+    @Environment(\.locale) private var locale
     @FocusState private var focusedField: String?
     let schema: SettingsSchema
     let config: SettingsConfig
@@ -170,10 +171,13 @@ struct SettingsForm<Header: View, Footer: View>: View {
         var settings: [Setting]
     }
 
+    private var inputLanguage: String { locale.language.languageCode?.identifier ?? "en" }
+
     /// In the schema's order; a setting without a `group` comes first, without a header.
     private var groups: [Group] {
         var out: [Group] = []
-        for s in schema.settings {
+        for field in schema.settings {
+            let s = field.localizedInput(in: inputLanguage)
             let id = s.group ?? ""
             if let i = out.firstIndex(where: { $0.id == id }) { out[i].settings.append(s) } else { out.append(Group(id: id, settings: [s])) }
         }
@@ -361,11 +365,15 @@ struct SettingsForm<Header: View, Footer: View>: View {
             if s.key == "rel", purpose.relatives != nil { text["person"] = nil }
             setDraft($0, for: s)
         })) {
-            ForEach(options, id: \.self) { Text(Self.choiceTitle($0, of: s)).tag($0) }
+            ForEach(options, id: \.self) { Text(choiceTitle($0, of: s)).tag($0) }
         }
     }
-    private static func choiceTitle(_ choice: String, of s: Setting) -> String {
-        choice.isEmpty ? (s.key == "routing_default_app" ? translated("First app that accepts the type") : translated("Not set")) : ChoiceWords.of(choice, key: s.key) ?? choice
+    private func choiceTitle(_ choice: String, of s: Setting) -> String {
+        if choice.isEmpty {
+            return s.key == "routing_default_app" ? translated("First app that accepts the type") : translated("Not set")
+        }
+        if s.inputChoiceTexts != nil { return s.choiceLabel(choice, in: inputLanguage) }
+        return ChoiceWords.of(choice, key: s.key) ?? choice
     }
 
     private func draftText(_ field: Setting) -> String {
@@ -647,9 +655,9 @@ struct SettingsForm<Header: View, Footer: View>: View {
                 if let f = flags[s.key], bulk || held?.bool != f { out[s.key] = .bool(f) }
             case .int:
                 guard let t = text[s.key]?.trimmingCharacters(in: .whitespaces) else { continue }
-                if t.isEmpty { if held != nil { invalid.append(s.label) } }
+                if t.isEmpty { if held != nil { invalid.append(s.label(in: inputLanguage)) } }
                 else if let n = Int(t) { if held?.int != n { out[s.key] = .number(Double(n)) } }
-                else { invalid.append(s.label) }
+                else { invalid.append(s.label(in: inputLanguage)) }
             case .secret:
                 if let t = text[s.key], !t.isEmpty { out[s.key] = .string(t) }
             case .date, .datetime:
@@ -665,10 +673,10 @@ struct SettingsForm<Header: View, Footer: View>: View {
                     let lines = raw.components(separatedBy: .newlines).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
                     let next = JSONValue.array(lines.map(JSONValue.string))
                     if bulk || next != held { out[s.key] = next }
-                    if let max = s.contentLineLimit, lines.count > max { invalid.append(s.label) }
+                    if let max = s.contentLineLimit, lines.count > max { invalid.append(s.label(in: inputLanguage)) }
                 } else if s.type == .other("items"), s.itemKind != nil, contentInputs != nil,
                           let selected = selections[s.key] {
-                    if selected.isEmpty || Set(selected).count != selected.count { invalid.append(s.label) }
+                    if selected.isEmpty || Set(selected).count != selected.count { invalid.append(s.label(in: inputLanguage)) }
                     else {
                         let next = JSONValue.array(selected.map(JSONValue.string))
                         if bulk || next != held { out[s.key] = next }
@@ -677,7 +685,7 @@ struct SettingsForm<Header: View, Footer: View>: View {
                     out[s.key] = s.fileMany == true ? .array(picked.map(\.selection)) : picked[0].selection
                 } else if s.type == .other("item"), s.itemKind != nil, contentInputs != nil,
                    let selected = text[s.key], .string(selected) != held {
-                    if selected.isEmpty { invalid.append(s.label) }
+                    if selected.isEmpty { invalid.append(s.label(in: inputLanguage)) }
                     else { out[s.key] = .string(selected) }
                 }
             }
