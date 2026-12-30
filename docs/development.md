@@ -77,13 +77,12 @@ server, and checks requests independently of the screen. Build the shared `HMobi
   progress; the report still says dirty).
 - Each run uses a fresh origin and a disposable app with Photos revoked and Uploads asserted off.
 - Gallery pinch: `scripts/pinch-fixture.py` serves invented patterned images. Run `scripts/pinch-probe --fixture five|three|whole`
-  then `run HEAD --full`. `--focus fast:2:5` diagnoses one case and is never acceptance. Set both default and maximum
+  then `run HEAD --full`. `--focus fast:2:5` diagnoses one case. Run the full matrix before release. Set both default and maximum
   XCTest time allowances for a long matrix.
 - Connection panel: `scripts/status-overlay-probe` checks that an ordinary member sees connection health when counts are unavailable.
 - HMeme heart: `scripts/media-trip-probe --app hmeme --carried-heart` checks two favourite taps at the same screen point during an online carried write.
 - Calendar: `scripts/calendar-scroll-probe` (options `--swipe-and-hold`, `--pinch`, `--tasks`, `--paging-cache Week|Month`).
-- Cost of cases: `scripts/native-test-cost --output <file> <logs>` lists elapsed XCTest cases from local logs; it
-  is cost history, not acceptance.
+- Use `scripts/native-test-cost --output <file> <logs>` to compare XCTest durations across local runs.
 - An online fixture that replaces the pinned demo's views must list those actual entities and omit demo sync routes
   it does not implement; otherwise the complete-copy guard rightly locks writes.
 - Performance: `scripts/scroll-hitch-probe` compares two runs on one simulator; never compare with a phone. On a phone,
@@ -97,14 +96,12 @@ server, and checks requests independently of the screen. Build the shared `HMobi
 
 `hmkit/tools/mock-hmc --audience http://127.0.0.1:8791` (check the port is free). Enter that address in the app.
 The demo user is alice with passphrase alice-pass. The mock logs no requests; add logging in a scratch copy or
-read its `/_hmc/api/receipts`. SVG thumbnails do not decode in the app: use PNG. Check a views change against a real
-HMC too: a mock once hid a list-first layout bug.
+read its `/_hmc/api/receipts`. SVG thumbnails do not decode in the app: use PNG. Also check list and detail layouts against a real HMC with a test account.
 
 ## Against a real HMC
 
 - Before a simulator signs in to a real HMC, uninstall and reinstall the app,
-  `xcrun simctl privacy <udid> revoke photos <bundle id>`, and confirm Home shows Uploads off. A simulator once
-  uploaded photos into a real library.
+  `xcrun simctl privacy <udid> revoke photos <bundle id>`, and confirm Home shows Uploads off. These steps prevent queued photos from reaching a real library.
 - Use a test account. Never put a passphrase in a committed script or comment.
 - Debug launch arguments: `-hmcOrigin <url>`, `-hmSignIn <user>:<passphrase>`, `-hmWriteReport`, `-hmLanguage de`,
   `-hmForcedSyncPlugged` (the simulator reports no battery).
@@ -118,7 +115,7 @@ HMC too: a mock once hid a list-first layout bug.
 - Never run an lldb expression in a backgrounded app: it hangs and wedges the simulator. Use a breakpoint whose
   commands end in `process detach` and `quit`.
 
-## Traps in the code
+## SwiftUI implementation constraints
 
 - `EntityView.task` re-runs on return from a detail: reloads are guarded by query.
 - Pushed screens do not inherit the theme from Home's stack: `ItemPager` applies it.
