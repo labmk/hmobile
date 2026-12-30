@@ -18,6 +18,7 @@ administrator to look at. An **offline copy** is a complete copy of an app's dat
 - Before the first sign in the app uses the phone's language. After it, the app follows the language of
   your HMC household: English, German or Russian. A language without translation shows English.
 - Web pages inside the app follow the household's language too.
+- In native forms, field names, hints and choices appear in that language when the app provides translations.
 
 ## Open an app and move around
 

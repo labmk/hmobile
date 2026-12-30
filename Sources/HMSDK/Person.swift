@@ -232,8 +232,8 @@ public struct Setting: Sendable, Equatable, Decodable {
     public let defaultValue: JSONValue?
     /// The reference kind the setting accepts: `llm`, `hm/timezone`, ...
     public let ref: String?
-    public let label: String
-    public let help: String?
+    public private(set) var label: String
+    public private(set) var help: String?
     /// Fold id.
     public let group: String?
     public var choiceLabels: [String: String]? = nil
@@ -255,6 +255,14 @@ public struct Setting: Sendable, Equatable, Decodable {
     public func help(in language: String) -> String? { inputHelps?.text(in: language) ?? help }
     public func choiceLabel(_ value: String, in language: String) -> String {
         inputChoiceTexts?[value]?.text(in: language) ?? choiceLabels?[value] ?? value
+    }
+
+    /// A display copy for the shared native controls. Keys and choice values stay as declared.
+    public func localizedInput(in language: String) -> Self {
+        var field = self
+        field.label = label(in: language)
+        field.help = help(in: language)
+        return field
     }
 
     enum CodingKeys: String, CodingKey {
