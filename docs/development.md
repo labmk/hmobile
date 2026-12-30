@@ -146,7 +146,13 @@ texts are in `App/HMobile/InfoPlist.xcstrings`.
 3. Update the docs in the same change. Use invented data only.
 4. Run `scripts/test` on a Mac and open a pull request. CI must be green.
 
-## Reference notes
+## Verify offline behaviour
 
-- [carried-copy.md](carried-copy.md): how the copy on the phone is made, kept and shown.
-- [web-parity.md](web-parity.md): which web function the app has natively, as a web page, or not yet.
+Use the [offline guide](user.md#work-offline) to check what users can access.
+Review [storage and sync](architecture.md) before changing how the client handles pending edits.
+Test with fictional records. Disconnect after sync, restart, open a saved item and edit it.
+Reconnect and check that the server applies the edit once. Repeat with a concurrent edit and
+check that the user can resolve the conflict.
+
+Use `scripts/carried-probe --runner <path> --output <new-directory>` with the native runner.
+The simulator cannot establish whether iOS grants background processing time on a phone.

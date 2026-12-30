@@ -1,13 +1,16 @@
 # HMC for iPhone and iPad
 
-This is the phone app for [HMC](https://github.com/labmk/HMC). HMC is a control panel for a small home
-server that installs, updates and backs up apps like photos, trips, a calendar or a family tree.
-This app puts all of those apps in one place on your iPhone or iPad, and sends your photos and files to your server.
+**Use your [HMC](https://github.com/labmk/HMC) apps on iPhone and iPad.**
 
-Your data stays on your own server. The app talks only to the HMC address you type in. This repository is the
-app's source. The app is called **HMC** on the phone; the project is named hmobile.
+Browse photos, scan documents and upload files to your home server. You can read saved trips
+and family trees offline. Supported edits sync when you reconnect. Large originals and live
+services may require a connection.
 
-## What you get
+**Available as source code.** You need a Mac and Xcode to build the app. It is not available
+in Apple’s App Store. Enter your own HMC server address on the sign-in screen. The default
+address in this checkout is a placeholder.
+
+## Everyday tasks
 
 - One sign-in for every app on your HMC: username and passphrase, or a passkey.
 - Home with a tile for each app, your own order, a default app and count badges.
@@ -19,10 +22,7 @@ app's source. The app is called **HMC** on the phone; the project is named hmobi
 - Push messages for an administrator when something needs attention.
 - English, German and Russian, following your household's language.
 
-## Install
-
-You need an HMC server first. In HMC you can add apps from its **App Store**; the phone app talks to that server.
-The app is not on the App Store. Today you build it yourself:
+## Build from source
 
 1. On a Mac, install Xcode (iOS 17 SDK or newer).
 2. Clone this repository: `git clone https://github.com/labmk/hmobile.git`
@@ -32,11 +32,10 @@ The app is not on the App Store. Today you build it yourself:
 5. Open the app, type your HMC address, your username and passphrase.
 
 The commands for the simulator, a phone and TestFlight are in [Developing the app](docs/development.md).
-A free Apple account cannot sign for push messages. The first screen offers a public demo server if you have none.
+A free Apple account cannot sign for push messages.
 
 ## Limits
 
-- It is a client: with no HMC server it has nothing to show.
 - Settings and administration open HMC's own web pages. They are not native screens.
 - Upload timing is up to iOS: it gives background time only at moments of its own.
 - Offline copies never hold live results such as AI answers, weather or street-level maps.

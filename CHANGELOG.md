@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.72.2
+
+- Build the iOS client, enter a server address and check what remains available offline.
+
 ## 1.72.1
 
 - HMFin amounts and chart readouts use the same European separators as Plan.

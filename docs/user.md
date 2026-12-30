@@ -1,16 +1,10 @@
-# Using the app
+# Using HMC on iPhone and iPad
 
-The app is called **HMC** on the phone. It shows the apps your HMC server runs (photos, trips, calendar and
-others) in one place. Words used here: an **app** is one program on your server, such as HMFoto (photos).
-**Home** is the screen with one tile per app. **Attention** is the list of things the server wants an
-administrator to look at. An **offline copy** is a complete copy of an app's data kept on the phone.
+## Connect to your server
 
-## Sign in
-
-1. Open the app. The first screen asks for **Username**, a passphrase and the HMC address.
-2. Type the address as you would in a browser. Without `http://` or `https://` the app uses HTTPS.
-3. Press and hold the eye button to see the passphrase. It hides again when you let go.
-4. Press sign in. Home shows one tile per app you may use.
+1. Open **HMC** and enter the server address you use in your browser. The app assumes HTTPS.
+2. Enter your **Username** and passphrase. Hold the reveal button to check what you typed.
+3. Tap **Sign in**. **Home** shows a tile for each app you can open.
 
 - Plain `http://` works only if you type it, and only for addresses on your own network.
 - If the server offers passkeys, a passkey button appears beside the passphrase. It opens the system browser.
@@ -160,7 +154,8 @@ app open, the screen stays awake, and leaving the screen stops it.
 
 ## Work offline
 
-HMTrip, HMTree and every app that declares sync carry a complete copy automatically, per server and account.
+HMTrip, HMTree and other supported apps save data on your device for your account.
+Before you disconnect, check the sync status on **Home** and open the files you’ll need.
 
 - Open apps, search and read with no network. Pictures too large to carry may be missing.
 - Edits, new items, deletes and attached files wait in **Pending changes**, each with a stable identity,
@@ -170,7 +165,7 @@ HMTrip, HMTree and every app that declares sync carry a complete copy automatica
 - A change with no readable answer after three tries may be removed from the list by you, with a note that the
   server may have applied it.
 - Sign-out removes that account's copy. A different account never sees it.
-- Live things (AI, weather, street-level maps, HMFin figures) need a network.
+- AI requests, weather, street maps and live HMFin figures require a connection.
 - Home shows a failed offline copy under its app with **Retry sync**. The last complete copy stays usable.
 - Offline lists are ordered by their declared date or title, not by the server's ranking.
 
@@ -208,7 +203,7 @@ draws words on a picture on the phone, then saves a PNG. Saving a template and t
 - Boarding passes are swipeable cards with the scannable code, the original file and Wallet. Wallet appears only
   when iOS supports it.
 - Map: numbered pins in day order. Without a network the trip's own map picture shows.
-- Documents: originals keep their bytes and names for preview, share and Save to Files. Add a document, import
+- Documents: original files retain their contents and names for preview, share and Save to Files. Add a document, import
   files, or **Tell the AI** (text becomes a note, a file becomes a document; the server extracts later).
 - Search in the open trip finds bookings, documents and notes while you type.
 - Deleting asks for confirmation. A cancelled deletion changes nothing.
