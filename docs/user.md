@@ -214,7 +214,7 @@ draws words on a picture on the phone, then saves a PNG. Saving a template and t
 - **Tools › Trees and families**: create, rename, archive and unarchive trees. There is no delete.
 - An account with no tree shows **No tree yet** and **Create a tree**. An empty tree shows **No people yet**.
 
-## Calendar and tasks (HMBI)
+## Calendar and tasks (HMbi)
 
 - Sections Calendar, Tasks, Review (Review is the web page). Search is at the bottom right, Tools makes an event or task.
 - Day, 3 days, Work week and Week are one strip: swipe over days, pinch to change width, pinch in far to open Month,
