@@ -38,7 +38,7 @@ native access, search and push go through it. An app with no HMC is reached dire
 | Simulator test runner | `App/HMobilePinchUITests/` |
 
 Apps are put under shared bars by `AppHome` and `AppViewsModel.sectioned`. `FloatingBars` draws HMFoto, HMeme,
-HMBI and HMTrip; the section grid is the same in every section and a section only leaves things out.
+HMbi and HMTrip; the section grid is the same in every section and a section only leaves things out.
 
 ## Session and web view
 

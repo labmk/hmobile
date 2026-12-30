@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.73.1
+
+- Build the iOS client, enter a server address and check what remains available offline.
+
 ## 1.73.0
 
 - Native action forms show translated labels, hints and choices where the app supplies them.
