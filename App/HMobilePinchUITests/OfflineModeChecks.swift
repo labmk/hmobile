@@ -4,7 +4,7 @@ final class OfflineModeChecks: XCTestCase {
     @MainActor func testRenamedCalendarColdOpen() async throws {
         continueAfterFailure = false
         let address = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_OFFLINE_ADDRESS"])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let arguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmcOrigin", "http://" + address,
                          "-calendar.demo.occurrence", "Year"]
         app.launchArguments = arguments + ["-hmSignIn", "alice:alice-pass"]
@@ -48,7 +48,7 @@ final class OfflineModeChecks: XCTestCase {
     @MainActor func testCalendarRangeAndTimedOfflineTap() async throws {
         continueAfterFailure = false
         let address = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_OFFLINE_ADDRESS"])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let args = ["-hmPinchProbe", "-hmCarriedProbe", "-hmcOrigin", "http://" + address,
                     "-calendar.demo.occurrence", "Day"]
         app.launchArguments = args + ["-hmSignIn", "alice:alice-pass"]
@@ -109,7 +109,7 @@ final class OfflineModeChecks: XCTestCase {
     @MainActor func testCachedFirstAppBeforeLauncherRefresh() async throws {
         continueAfterFailure = false
         let address = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_OFFLINE_ADDRESS"])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let arguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmcOrigin", "http://" + address]
         let note = app.staticTexts["Fixture carried note"]
         app.launchArguments = arguments + ["-hmSignIn", "alice:alice-pass"]
@@ -141,7 +141,7 @@ final class OfflineModeChecks: XCTestCase {
     @MainActor func testColdAirplaneMode() async throws {
         continueAfterFailure = false
         let address = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_OFFLINE_ADDRESS"])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let settings = XCUIApplication(bundleIdentifier: "com.apple.Preferences")
         let arguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmcOrigin", "http://" + address]
         app.launchArguments = arguments + ["-hmSignIn", "alice:alice-pass"]
@@ -234,7 +234,7 @@ final class OfflineModeChecks: XCTestCase {
     @MainActor func testRemovedCopyKeepsAndSendsItsChange() async throws {
         continueAfterFailure = false
         let address = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_OFFLINE_ADDRESS"])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedSyncGap", "0", "-hmcOrigin", "http://" + address,
                                "-hmSignIn", "alice:alice-pass"]
         app.launch()

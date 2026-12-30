@@ -2,6 +2,7 @@
 """Native People with invented paged public data and independent writes/filter capture."""
 import argparse, copy, hashlib, json, pathlib, plistlib, re, runpy, subprocess
 from urllib.parse import urlsplit, parse_qs
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
@@ -104,8 +105,9 @@ def main():
         target = list(helpers["xctestrun_targets"](cfg))[0]
         target.setdefault("TestingEnvironmentVariables",{}).update(HM_PEOPLE_PORT=origin.rsplit(":",1)[1],HM_PEOPLE_LARGE="1" if args.large else "0")
         target["UITargetAppPath"] = str(products/"Debug-iphonesimulator/HMobile.app")
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         run = out/"people.xctestrun"; run.write_bytes(plistlib.dumps(cfg))
-        for cmd in [["uninstall",args.device,"com.arzumani.hmobile"],["install",args.device,target["UITargetAppPath"]],["privacy",args.device,"revoke","photos","com.arzumani.hmobile"]]:
+        for cmd in [["uninstall",args.device,bundle_id],["install",args.device,target["UITargetAppPath"]],["privacy",args.device,"revoke","photos",bundle_id]]:
             subprocess.run(["xcrun","simctl",*cmd],stdout=subprocess.DEVNULL,check=cmd[0]!="uninstall")
         with (out/"test.log").open("w") as log:
             r = subprocess.run(["xcodebuild","test-without-building","-xctestrun",str(run),"-destination","platform=iOS Simulator,id="+args.device,

@@ -5,7 +5,7 @@ import XCTest
 final class WebSettingsChecks: XCTestCase {
     @MainActor private func open(_ extra: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile"), env = ProcessInfo.processInfo.environment
+        let app = XCUIApplication(), env = ProcessInfo.processInfo.environment
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", env["HM_WEB_ORIGIN"]!, "-hmSignIn", env["HM_WEB_SIGNIN"]!] + extra
         app.launch()
         let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow"])).firstMatch

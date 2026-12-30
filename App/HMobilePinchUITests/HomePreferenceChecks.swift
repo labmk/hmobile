@@ -9,7 +9,7 @@ final class HomePreferenceChecks: XCTestCase {
     @MainActor private func launch(_ mode: String) async throws -> XCUIApplication {
         continueAfterFailure = false
         _ = try await control("reset?mode=" + mode)
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_HOME_LARGE"] == "1" {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]

@@ -1,0 +1,6 @@
+#include "BundleID.xcconfig"
+#include? "Local.xcconfig"
+
+PRODUCT_BUNDLE_IDENTIFIER = $(HM_BUNDLE_ID).pinchUITests
+CODE_SIGN_ENTITLEMENTS =
+INFOPLIST_FILE = Config/UITests-Info.plist

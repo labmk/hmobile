@@ -14,7 +14,7 @@ final class PhotoControlsChecks: XCTestCase {
     }
     @MainActor private func openPhotos(large: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmPinchGalleryKey", "grid.hmfoto.photo",
             "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_PHOTO_PORT"]!,
             "-hmSignIn", "alice:alice-pass", "-layout.hmfoto.photo", "hmobile.random",
@@ -166,7 +166,7 @@ final class PhotoControlsChecks: XCTestCase {
 
     @MainActor func testGenericFilterTargets() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let port = ProcessInfo.processInfo.environment["HM_PHOTO_PORT"]!
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + port, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_ACCENT_LARGE"] == "1" {
@@ -205,7 +205,7 @@ final class PhotoControlsChecks: XCTestCase {
     }
 
     @MainActor func testSnapshotStorage() {
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let port = ProcessInfo.processInfo.environment["HM_PHOTO_PORT"]!
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + port, "-hmCacheProbe", "snapshot-storage"]
         app.launch()

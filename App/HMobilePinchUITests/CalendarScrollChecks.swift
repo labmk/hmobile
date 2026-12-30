@@ -4,7 +4,7 @@ final class CalendarScrollChecks: XCTestCase {
     @MainActor private func launch(_ user: String = "alice", large: Bool = false, mode initialView: String = "Week") -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CALENDAR_PORT"]!, "-hmSignIn", user + ":" + user + "-pass"]
         app.launchArguments += ["-calendar.demo.occurrence", initialView]
         if large {

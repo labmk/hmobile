@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Synthetic native date/time acceptance for hmobile#121."""
 import argparse,pathlib,runpy,subprocess,plistlib,json
+from app_bundle import app_bundle_id
 p=argparse.ArgumentParser(description=__doc__)
 p.add_argument('--output',type=pathlib.Path,required=True)
 p.add_argument('--runner',type=pathlib.Path,required=True)
@@ -19,9 +20,10 @@ with start(root,out,'three',configure=configure) as (origin,metadata):
  helpers=runpy.run_path(str(root/'scripts/pinch-probe'));config=helpers['expand_testroot'](config,products)
  t=list(helpers['xctestrun_targets'](config))[0];t.setdefault('TestingEnvironmentVariables',{}).update(HM_FORMAT_PORT=origin.rsplit(':',1)[1])
  t['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app')
+ bundle_id = app_bundle_id(t["UITargetAppPath"])
  p=out/'format.xctestrun';p.write_bytes(plistlib.dumps(config))
  dev='EFCF49F6-4A74-422E-B934-E97F234238B9'
- for args in [['uninstall',dev,'com.arzumani.hmobile'],['install',dev,t['UITargetAppPath']],['privacy',dev,'revoke','photos','com.arzumani.hmobile']]:subprocess.run(['xcrun','simctl']+args,stdout=subprocess.DEVNULL,check=args[0]!='uninstall')
+ for args in [['uninstall',dev,bundle_id],['install',dev,t['UITargetAppPath']],['privacy',dev,'revoke','photos',bundle_id]]:subprocess.run(['xcrun','simctl']+args,stdout=subprocess.DEVNULL,check=args[0]!='uninstall')
  with (out/'test.log').open('w') as log:
   r=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(p),'-destination','platform=iOS Simulator,id='+dev,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/EuropeanFormatChecks','-resultBundlePath',str(out/'format.xcresult')],stdout=log,stderr=subprocess.STDOUT)
  print('UI exit',r.returncode)

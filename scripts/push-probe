@@ -2,9 +2,9 @@
 """The Notifications switch, registration and a tapped message, on the pinned mock and simctl push."""
 import argparse, json, os, pathlib, plistlib, re, runpy, subprocess
 from urllib.parse import urlsplit, parse_qs
+from app_bundle import app_bundle_id
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = os.environ.get('HM_SIMULATOR_UDID', 'EFCF49F6-4A74-422E-B934-E97F234238B9')
-APP = 'com.arzumani.hmobile'
 
 
 def main():
@@ -27,7 +27,7 @@ def main():
             elif action == 'send':
                 message = {'aps': {'alert': {'title': q['title'][0], 'body': 'Invented reason'}, 'sound': 'default'},
                            'hm': {'kind': 'attention', 'key': q['key'][0]}}
-                subprocess.run(['xcrun', 'simctl', 'push', DEVICE, APP, '-'], input=json.dumps(message).encode(),
+                subprocess.run(['xcrun', 'simctl', 'push', DEVICE, bundle_id, '-'], input=json.dumps(message).encode(),
                                check=True, stdout=subprocess.DEVNULL)
             return h.send(200, [{k: row[k] for k in ('handle', 'environment', 'name')} for row in mock.HMC_PUSH.values()])
         mock.H.do_GET = get
@@ -40,10 +40,11 @@ def main():
         target = list(helpers['xctestrun_targets'](config))[0]
         target.setdefault('TestingEnvironmentVariables', {})['HM_PUSH_PORT'] = origin.rsplit(':', 1)[1]
         target['UITargetAppPath'] = str(products / 'Debug-iphonesimulator/HMobile.app')
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         path = out / 'push.xctestrun'; path.write_bytes(plistlib.dumps(config))
-        subprocess.run(['xcrun', 'simctl', 'uninstall', DEVICE, APP], capture_output=True)
+        subprocess.run(['xcrun', 'simctl', 'uninstall', DEVICE, bundle_id], capture_output=True)
         subprocess.run(['xcrun', 'simctl', 'install', DEVICE, target['UITargetAppPath']], check=True)
-        subprocess.run(['xcrun', 'simctl', 'privacy', DEVICE, 'revoke', 'photos', APP], check=True)
+        subprocess.run(['xcrun', 'simctl', 'privacy', DEVICE, 'revoke', 'photos', bundle_id], check=True)
         with (out / 'test.log').open('w') as log:
             r = subprocess.run(['xcodebuild', 'test-without-building', '-xctestrun', str(path), '-destination',
                                 'platform=iOS Simulator,id=' + DEVICE, '-parallel-testing-enabled', 'NO',

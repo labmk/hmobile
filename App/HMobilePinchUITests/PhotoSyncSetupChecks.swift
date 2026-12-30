@@ -4,7 +4,7 @@ final class PhotoSyncSetupChecks: XCTestCase {
     @MainActor func testBoardFirstUploadAndSingleSavedDecision() throws {
         continueAfterFailure = false
         let port = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_BOARD_PORT"])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:\(port)",
                                "-hmSignIn", "alice:alice-pass"]
         app.launch()

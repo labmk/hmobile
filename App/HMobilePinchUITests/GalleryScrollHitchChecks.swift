@@ -10,7 +10,7 @@ final class GalleryScrollHitchChecks: XCTestCase {
 
     @MainActor private func open(columns: Int) -> (XCUIApplication, XCUIElement) {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmPinchGalleryKey", "grid.hmfoto.photo", "-hmcOrigin", origin,
             "-hmSignIn", "alice:alice-pass", "-hmPinchInitialColumns", String(columns), "-grid.hmfoto.photo.group", "day"]
         app.launch()
@@ -38,7 +38,7 @@ final class GalleryScrollHitchChecks: XCTestCase {
     }
 
     @MainActor func testDateRunsAndEdits() {
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let port = ProcessInfo.processInfo.environment["HM_GALLERY_PORT"]!
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + port, "-hmCacheProbe", "section-grouping"]
         app.launch()

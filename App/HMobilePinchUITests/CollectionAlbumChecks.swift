@@ -87,7 +87,7 @@ final class CollectionAlbumChecks: XCTestCase {
         }
         let older = try await library.create(.album("Preexisting device album"), reserve: { _ in })
         _ = try await control("assets", body: ["one": originals[0], "two": originals[1]])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-hmSignIn", "alice:alice-pass"]
         app.launch(); defer { app.terminate() }
         settings(app)
@@ -162,7 +162,7 @@ final class CollectionAlbumChecks: XCTestCase {
         let unrelated=try await library.create(.album("Invented collection"),reserve:{_ in})
         try await library.replaceAlbum(unrelated,title:"Invented collection",assets:[seed])
         let before=ids();_ = try await control("seed",body:["id":seed])
-        let app=XCUIApplication(bundleIdentifier:"com.arzumani.hmobile")
+        let app=XCUIApplication()
         app.launchArguments=["-hmPinchProbe","-hmcOrigin",origin,"-hmSignIn","alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_ALBUMS_LARGE"] == "1" {app.launchArguments += ["-UIPreferredContentSizeCategoryName","UICTContentSizeCategoryAccessibilityXXXL"]}
         app.launch();defer {app.terminate()};settings(app)

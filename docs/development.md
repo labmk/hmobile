@@ -3,7 +3,8 @@
 ## What you need
 
 - A Mac with Xcode (iOS 17 SDK or newer) and the iOS Simulator. Linux can run only the forge checks below.
-- A checkout of [hmkit](https://github.com/labmk/hmkit) beside this repo (`../hmkit`) or `HMKIT=<path>`.
+- An [HMKit](https://github.com/labmk/hmkit) checkout for the SDK tests. From the HMobile checkout, run
+  `git clone https://github.com/labmk/hmkit.git ../hmkit` or set `HMKIT` to an existing checkout.
 - An Apple developer team to run on a phone.
 
 ## Layout
@@ -23,7 +24,9 @@ xcrun simctl install <udid> /tmp/hmobile-dd/Build/Products/Debug-iphonesimulator
 - Choose a simulator by its id: more than one may be booted, and `booted` picks any.
 - Keep build output short (`| tail -30`, or grep for `error`).
 - Signing: copy `App/Config/Local.xcconfig.example` to `Local.xcconfig` (gitignored). Set your team id and a bundle id
-  your team can register. With a free Apple account leave push out, as the file explains.
+  your team can register. `BundleID.xcconfig` sets the default and `Local.xcconfig` can override it.
+  The app, extensions and UI-test target share `HM_BUNDLE_ID`. With a free Apple account leave push out, as the
+  example explains.
 - Nothing in the project file carries a version. `App/Config/stamp-version` writes `VERSION` into Info.plist.
 
 ## Run on a phone
@@ -57,7 +60,8 @@ lists required-reason APIs: a new one is added there.
 
 - `scripts/test` is the full gate: it reads `contract/<x.y>/PIN`, checks the vendored files against that hmkit
   commit, extracts that commit's `tools/mock-hmc`, and runs the Swift tests: the token vectors offline, the contract
-  rules and the client end to end against the mock on a local port. Without hmkit the mock tests fail, not skip.
+  rules and the client end to end against the mock on a local port. If the HMKit checkout is missing, the command
+  stops with the clone command and the `HMKIT` override. The pinned revision comes from `contract/<x.y>/PIN`.
   `scripts/test -Xswiftc -O` also runs the optimised build, which shows release-only crashes.
 - `scripts/ci-check main` is what the forge CI runs on Linux: version moved, pins well formed, bundled schema equals the
   newest pin, `scripts/web-settings-check`, `scripts/language-check`.

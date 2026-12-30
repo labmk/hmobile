@@ -13,9 +13,9 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlsplit
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-BUNDLE = "com.arzumani.hmobile"
 
 
 def field(key, label, type_="text", **properties):
@@ -485,13 +485,14 @@ def run(args, origin, bridge=None):
     if args.large:
         environment["HM_DETAIL_LARGE"] = "1"
     target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+    bundle_id = app_bundle_id(target["UITargetAppPath"])
     test_config = args.output / "native-detail.xctestrun"
     test_config.write_bytes(plistlib.dumps(config))
     try:
         for command, check in [
-            (["uninstall", args.device, BUNDLE], False),
+            (["uninstall", args.device, bundle_id], False),
             (["install", args.device, target["UITargetAppPath"]], True),
-            (["privacy", args.device, "revoke", "photos", BUNDLE], True),
+            (["privacy", args.device, "revoke", "photos", bundle_id], True),
             (["ui", args.device, "appearance", "dark" if args.large else "light"], True),
         ]:
             subprocess.run(["xcrun", "simctl", *command], check=check, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -514,7 +515,7 @@ def run(args, origin, bridge=None):
                                   stdout=log, stderr=subprocess.STDOUT).returncode
     finally:
         test_config.unlink()
-        subprocess.run(["xcrun", "simctl", "uninstall", args.device, BUNDLE], check=False, capture_output=True)
+        subprocess.run(["xcrun", "simctl", "uninstall", args.device, bundle_id], check=False, capture_output=True)
 
 
 def main():

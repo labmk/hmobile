@@ -46,7 +46,7 @@ struct RootView: View {
     @State private var widgetTap: WidgetTap?
     @State private var widgetSignIn = false
 
-    private static let launchLog = OSSignposter(subsystem: "com.arzumani.hmobile", category: "Startup")
+    private static let launchLog = OSSignposter(subsystem: Shared.appBundle, category: "Startup")
 
     private var readyShortcut: ScanShortcut? {
         guard case .signedIn = session.state else { return nil }

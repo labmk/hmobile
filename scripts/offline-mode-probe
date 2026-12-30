@@ -10,6 +10,7 @@ import sys
 import threading
 import urllib.parse
 from zoneinfo import ZoneInfo
+from app_bundle import app_bundle_id
 root = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--device", required=True, help="UDID of a disposable, booted Simulator")
@@ -135,9 +136,10 @@ with fixture["start"](root, output, "three", configure=configure) as (origin, _)
     run = output / "offline.xctestrun"
     run.write_bytes(plistlib.dumps(config))
     app = products / "Debug-iphonesimulator/HMobile.app"
-    subprocess.run(["xcrun", "simctl", "uninstall", sim, "com.arzumani.hmobile"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    bundle_id = app_bundle_id(app)
+    subprocess.run(["xcrun", "simctl", "uninstall", sim, bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["xcrun", "simctl", "install", sim, str(app)], check=True)
-    subprocess.run(["xcrun", "simctl", "privacy", sim, "revoke", "photos", "com.arzumani.hmobile"], check=True)
+    subprocess.run(["xcrun", "simctl", "privacy", sim, "revoke", "photos", bundle_id], check=True)
     test = ("testRemovedCopyKeepsAndSendsItsChange" if args.storage
             else "testCachedFirstAppBeforeLauncherRefresh" if args.startup
             else "testCalendarRangeAndTimedOfflineTap" if args.calendar_range

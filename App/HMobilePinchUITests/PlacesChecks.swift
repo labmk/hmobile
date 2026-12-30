@@ -28,7 +28,7 @@ final class PlacesChecks: XCTestCase {
     @MainActor func testPlacesOverACarriedCopy() async throws {
         continueAfterFailure = false
         let port = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_PLACES_PORT"])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedSyncGap", "0", "-hmcOrigin", "http://127.0.0.1:" + port, "-hmSignIn", "alice:alice-pass"]
         app.launch(); defer { app.terminate() }
         let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.element(boundBy: 0)

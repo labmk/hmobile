@@ -12,6 +12,13 @@
 set -eu
 cd "$(dirname "$0")/.."
 kit=${HMKIT:-../hmkit}
+if ! prefix=$(git -C "$kit" rev-parse --show-prefix 2>/dev/null) || [ -n "$prefix" ]; then
+  echo "HMKit checkout not found at $kit." >&2
+  echo "Clone it beside HMobile: git clone https://github.com/labmk/hmkit.git ../hmkit" >&2
+  echo "Or run HMKIT=/path/to/hmkit scripts/test with an existing checkout." >&2
+  exit 1
+fi
+
 pin=$(ls -d contract/*/PIN | tail -1)
 dir=$(dirname "$pin")
 set -- $(cat "$pin") ${1+"$@"}

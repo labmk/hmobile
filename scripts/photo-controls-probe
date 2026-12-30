@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """HMFoto controls against invented loopback state with independent read/write capture."""
 import argparse, hashlib, json, pathlib, plistlib, re, runpy, subprocess, threading
+from app_bundle import app_bundle_id
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
 def main():
@@ -160,12 +161,13 @@ def main():
         if args.date_order:
             target["TestingEnvironmentVariables"].update(HM_DATE_ORDER="1", HM_ORDER_LARGE="1" if args.large else "0")
         target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         path = out / "photo.xctestrun"
         path.write_bytes(plistlib.dumps(config))
         if args.ink or args.generic_filters or args.viewer_actions:
             subprocess.run(["xcrun","simctl","ui",args.device,"appearance",args.appearance],check=True)
-        for command in [["uninstall", args.device, "com.arzumani.hmobile"], ["install", args.device, target["UITargetAppPath"]],
-                        ["privacy", args.device, "revoke", "photos", "com.arzumani.hmobile"]]:
+        for command in [["uninstall", args.device, bundle_id], ["install", args.device, target["UITargetAppPath"]],
+                        ["privacy", args.device, "revoke", "photos", bundle_id]]:
             subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
         with (out / "test.log").open("w") as log:
             skipped = [] if args.date_order or args.ink or args.generic_filters or args.viewer_actions else [

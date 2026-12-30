@@ -8,7 +8,7 @@ final class StatusOverlayChecks: XCTestCase {
     @MainActor private func open(_ mode: String, user: String = "alice", large: Bool = false, popover: Bool = true) -> XCUIApplication {
         continueAfterFailure = false
         _ = control("reset?mode=" + mode)
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-hmSignIn", user + ":" + user + "-pass"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()

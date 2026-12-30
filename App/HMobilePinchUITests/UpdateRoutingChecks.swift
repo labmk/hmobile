@@ -3,7 +3,7 @@ import XCTest
 final class UpdateRoutingChecks: XCTestCase {
     @MainActor private func openAttention(_ user: String, largeText: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_UPDATE_PORT"]!, "-hmSignIn", user + ":" + user + "-pass"]
         if largeText { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()

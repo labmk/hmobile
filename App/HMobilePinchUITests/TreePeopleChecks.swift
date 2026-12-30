@@ -4,7 +4,7 @@ import XCTest
 final class TreePeopleChecks: XCTestCase {
     @MainActor private func open(_ tree: String? = nil, bar: Bool = false, large: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_TREE_PORT"]!,
                                "-AppleLocale", "en_US", "-hmSignIn", "alice:alice-pass"] + (bar ? ["-showAppBar", "YES"] : [])
             + (large ? ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] : [])

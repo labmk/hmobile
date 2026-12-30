@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 from zoneinfo import ZoneInfo
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
@@ -280,10 +281,11 @@ def main():
         if args.paging_cache:
             target['TestingEnvironmentVariables']['HM_CALENDAR_PAGING_MODE'] = args.paging_cache
         target['UITargetAppPath'] = str(products/'Debug-iphonesimulator/HMobile.app')
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         path = out/'calendar.xctestrun'; path.write_bytes(plistlib.dumps(config))
         subprocess.run(['xcrun','simctl','ui',args.device,'appearance',args.appearance],check=True)
-        for cmd in [['uninstall',args.device,'com.arzumani.hmobile'],['install',args.device,target['UITargetAppPath']],
-                    ['privacy',args.device,'revoke','photos','com.arzumani.hmobile']]:
+        for cmd in [['uninstall',args.device,bundle_id],['install',args.device,target['UITargetAppPath']],
+                    ['privacy',args.device,'revoke','photos',bundle_id]]:
             subprocess.run(['xcrun','simctl']+cmd,stdout=subprocess.DEVNULL,check=cmd[0]!='uninstall')
         expected = {'testEmptyCalendarStillScrollsAndOffersHeldTime','testWeekWorkWeekAndDayScrollBothWays','testEventStartScrollAndTapStillOpensDetail','testHoldTimeCancelAndScrollThenMonth','testCalendarHeaderAndScopedSearchKeepSelectedDay'}
         test_class = 'HMobilePinchUITests/CalendarScrollChecks'

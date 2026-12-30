@@ -9,6 +9,7 @@ import plistlib
 import re
 import runpy
 import subprocess
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 CHECKS = {'testLiveProviderPreservesPairAndBackgroundHandoff', 'testBrokenLiveProviderDoesNotFallBackToStill',
@@ -54,14 +55,15 @@ def main():
         config = helpers['expand_testroot'](config,products)
         target = list(helpers['xctestrun_targets'](config))[0]
         app = products/'Debug-iphonesimulator/HMobile.app'
+        bundle_id = app_bundle_id(app)
         info = plistlib.loads((app/'PlugIns/HMShare.appex/Info.plist').read_bytes())
         rule = info['NSExtension']['NSExtensionAttributes']['NSExtensionActivationRule']
         target.setdefault('TestingEnvironmentVariables',{}).update(HM_SHARE_PORT=origin.rsplit(':',1)[1],
             HM_SHARE_RULE_B64=base64.b64encode(rule.encode()).decode(),HM_SHARE_DIRECTED='1' if args.directed else '0')
         target['UITargetAppPath'] = str(app)
         path = out/'live-share.xctestrun'; path.write_bytes(plistlib.dumps(config))
-        for command in [['uninstall',args.device,'com.arzumani.hmobile'],['install',args.device,str(app)],
-                        ['privacy',args.device,'revoke','photos','com.arzumani.hmobile']]:
+        for command in [['uninstall',args.device,bundle_id],['install',args.device,str(app)],
+                        ['privacy',args.device,'revoke','photos',bundle_id]]:
             subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,check=command[0]!='uninstall')
         with (out/'test.log').open('w') as log:
             result = subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+args.device,

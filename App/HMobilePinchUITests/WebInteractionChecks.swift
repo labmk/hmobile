@@ -3,7 +3,7 @@ import XCTest
 final class WebInteractionChecks: XCTestCase {
     @MainActor private func launch(_ extra: [String] = [], tools: String = "HMdemo tools", web: String = "Open on the web") -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_WEB_PORT"]!,
             "-hmSignIn", "alice:alice-pass"] + extra
         app.launch()

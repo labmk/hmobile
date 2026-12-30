@@ -13,7 +13,7 @@ final class BadgeChecks: XCTestCase {
             let deny = alert.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Don' AND label CONTAINS 'Allow'")).firstMatch
             if deny.exists { deny.tap(); return true }; return false
         }
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmBadgePrompt", "-hmcOrigin", origin, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_BADGE_LARGE"] == "1" {
             app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"]

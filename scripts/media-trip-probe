@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Media/trip parity and Live Photo reconstruction using invented loopback state."""
 import argparse, hashlib, json, pathlib, plistlib, re, runpy, subprocess, sqlite3, time
+from app_bundle import app_bundle_id
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
 def meme_maker(mock, png, out, writes, reads, made):
@@ -175,10 +176,11 @@ def main():
             subprocess.run(["xcrun", "simctl", "ui", args.device, "appearance", args.appearance], check=True)
         suite = {"hmeme":"MemeChecks", "hmtrip":"TripParityChecks", "live-save":"LiveSaveChecks", "save-flow":"LiveSaveFlowChecks"}[args.app]
         target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         path = out / "photo.xctestrun"
         path.write_bytes(plistlib.dumps(config))
-        for command in [["uninstall", args.device, "com.arzumani.hmobile"], ["install", args.device, target["UITargetAppPath"]],
-                        ["privacy", args.device, "revoke", "photos", "com.arzumani.hmobile"]]:
+        for command in [["uninstall", args.device, bundle_id], ["install", args.device, target["UITargetAppPath"]],
+                        ["privacy", args.device, "revoke", "photos", bundle_id]]:
             subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
         selections = ["-only-testing:HMobilePinchUITests/" + suite + "/" + case for case in trip_cases] if args.app == "hmtrip" else ["-only-testing:HMobilePinchUITests/" + suite]
         if args.app == "hmeme":

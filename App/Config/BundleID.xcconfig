@@ -1,0 +1,2 @@
+// Local.xcconfig can override this for every target.
+HM_BUNDLE_ID = com.arzumani.hmobile

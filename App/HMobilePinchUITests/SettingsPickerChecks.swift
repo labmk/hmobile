@@ -13,7 +13,7 @@ final class SettingsPickerChecks: XCTestCase {
     }
 
     @MainActor func testHomeMarkerViewport() async throws {
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         continueAfterFailure = false
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_PICKER_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         app.launch(); defer { app.terminate() }

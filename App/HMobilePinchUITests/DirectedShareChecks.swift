@@ -11,7 +11,7 @@ final class DirectedShareChecks: XCTestCase {
     @MainActor private func launch(_ mode: String, reset: Bool = true, account: String = "alice") async throws -> XCUIApplication {
         continueAfterFailure = false
         _ = try await control("reset?mode=" + mode)
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmDirectedShareProbe", "-hmcOrigin", origin, "-hmSignIn", "\(account):\(account)-pass"]
         if reset { app.launchArguments += ["-hmShareReset"] }
         if mode.hasPrefix("wallet") { app.launchArguments += ["-hmShareWallet"] }
@@ -135,7 +135,7 @@ final class DirectedShareChecks: XCTestCase {
     @MainActor func testSystemShareSheetSendsText() async throws {
         continueAfterFailure = false
         _ = try await control("reset?mode=text-share")
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmDirectedShareProbe", "-hmShareText", "-hmShareReset",
                                "-hmcOrigin", origin, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_DIRECTED_LARGE"] == "1" {
@@ -148,7 +148,7 @@ final class DirectedShareChecks: XCTestCase {
         for cancel in [true, false] {
             share.tap()
             let entries = app.descendants(matching: .any)
-            let target = entries.matching(NSPredicate(format: "label == %@ OR identifier == %@", "HMC", "com.arzumani.hmobile.share")).firstMatch
+            let target = entries.matching(NSPredicate(format: "label == %@ OR identifier == %@", "HMC", TestApp.bundleID + ".share")).firstMatch
             if !target.waitForExistence(timeout: 5) {
                 let more = entries.matching(NSPredicate(format: "label == %@", "More")).firstMatch
                 XCTAssertTrue(more.waitForExistence(timeout: 8))

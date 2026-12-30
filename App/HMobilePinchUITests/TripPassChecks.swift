@@ -3,7 +3,7 @@ import XCTest
 final class TripPassChecks: XCTestCase {
     @MainActor private func start(_ user: String, large: Bool = false, openPasses: Bool = true) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_PASS_PORT"]!, "-hmSignIn", user + ":" + user + "-pass", "-itinerary.hmtrip.trip", "t1"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch()

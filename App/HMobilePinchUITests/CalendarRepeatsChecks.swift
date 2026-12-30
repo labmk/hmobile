@@ -5,7 +5,7 @@ import XCTest
 final class CalendarRepeatsChecks: XCTestCase {
     @MainActor private func open() -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CALENDAR_PORT"]!,
                                "-AppleLocale", "en_US", "-hmSignIn", "alice:alice-pass", "-calendar.hmbi.occurrence", "Day"]
         app.launch()

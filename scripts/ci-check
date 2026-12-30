@@ -10,6 +10,7 @@
 # 3. The schema the SDK bundles is the newest pinned contract's, byte for byte.
 # 4. No settings page of HMC is rebuilt in the app (scripts/web-settings-check).
 # 5. Every text of the app exists in German and Russian (scripts/language-check).
+# 6. The app and probes get their bundle ID from the build.
 #
 # Whether the vendored contract matches hmkit at its sha stays with scripts/test.
 set -eu
@@ -37,3 +38,9 @@ cmp -s "$dir/hm-app.schema.json" Sources/HMSDK/Resources/hm-app.schema.json \
 echo "contract pins well-formed; bundled schema is $(basename "$dir")'s"
 scripts/web-settings-check
 scripts/language-check
+
+if git grep -nE 'com\.[[:alnum:]-]+\.hmobile' -- App scripts \
+  ':!App/Config/BundleID.xcconfig' ':!App/Config/Local.xcconfig.example'; then
+  echo "Use the configured app bundle ID instead of a literal." >&2
+  exit 1
+fi

@@ -12,6 +12,7 @@ import signal
 import socket
 import subprocess
 import time
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = os.environ.get("HM_PROBE_DEVICE", "EFCF49F6-4A74-422E-B934-E97F234238B9")
@@ -108,10 +109,11 @@ def checks(runner, out, name, environment, only=None):
     target = list(helpers["xctestrun_targets"](config))[0]
     target.setdefault("TestingEnvironmentVariables", {}).update(environment)
     target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+    bundle_id = app_bundle_id(target["UITargetAppPath"])
     path = out / "checks.xctestrun"
     path.write_bytes(plistlib.dumps(config))
-    for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, target["UITargetAppPath"]],
-                    ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+    for command in [["uninstall", DEVICE, bundle_id], ["install", DEVICE, target["UITargetAppPath"]],
+                    ["privacy", DEVICE, "revoke", "photos", bundle_id]]:
         subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
     with (out / "test.log").open("w") as log:
         code = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path),

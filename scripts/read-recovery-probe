@@ -2,6 +2,7 @@
 """Native safe-read recovery against invented outages with independent request capture."""
 import argparse, hashlib, json, pathlib, plistlib, re, runpy, socket, subprocess, threading, time
 from urllib.parse import urlsplit, parse_qs
+from app_bundle import app_bundle_id
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = 'EFCF49F6-4A74-422E-B934-E97F234238B9'
 def main():
@@ -62,10 +63,11 @@ def main():
         target=list(helpers['xctestrun_targets'](config))[0]
         target.setdefault('TestingEnvironmentVariables',{}).update(HM_READ_PORT=origin.rsplit(':',1)[1],HM_READ_LARGE='1' if args.large else '0')
         target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app'); path=out/'read.xctestrun'; path.write_bytes(plistlib.dumps(config))
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         saved=subprocess.check_output(['xcrun','simctl','ui',DEVICE,'appearance'],text=True).strip().lower()
         subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance','dark' if args.large else 'light'],check=True)
         try:
-            for cmd in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:
+            for cmd in [['uninstall',DEVICE,bundle_id],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos',bundle_id]]:
                 subprocess.run(['xcrun','simctl']+cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=cmd[0]!='uninstall')
             with (out/'test.log').open('w') as log:
                 result=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never',*(['-only-testing:HMobilePinchUITests/ReadRecoveryChecks/'+case for case in ['testHealthyPullRefreshAndFailureRecoveryWithoutRelaunch','testPullSurvivesForegroundTaskCancellation']] if args.home_only else ['-only-testing:HMobilePinchUITests/ReadRecoveryChecks']),'-resultBundlePath',str(out/'read.xcresult')],stdout=log,stderr=subprocess.STDOUT)

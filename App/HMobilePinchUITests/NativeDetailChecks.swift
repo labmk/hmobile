@@ -8,7 +8,7 @@ final class NativeDetailChecks: XCTestCase {
         continueAfterFailure = false
         let address = try XCTUnwrap(environment["HM_DETAIL_ADDRESS"])
         let origin = (environment["HM_DETAIL_LOCAL"] == "1" ? "http://" : "https://") + address
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-AppleLocale", "en_US"]
         app.launchArguments += extra
         if carried { app.launchArguments.append("-hmCarriedProbe") }

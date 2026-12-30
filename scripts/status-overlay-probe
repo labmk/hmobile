@@ -2,6 +2,7 @@
 """Two-row Home status checks against invented loopback connection and attention states."""
 import os,argparse,hashlib,json,pathlib,plistlib,re,runpy,subprocess,threading
 from urllib.parse import urlsplit,parse_qs
+from app_bundle import app_bundle_id
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 DEVICE=os.environ.get('HM_SIMULATOR_UDID','EFCF49F6-4A74-422E-B934-E97F234238B9')
 def palette_ratios():
@@ -78,9 +79,10 @@ def main():
         products=args.runner.resolve()/'Build/Products';config=plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes());config=helpers['expand_testroot'](config,products)
         target=list(helpers['xctestrun_targets'](config))[0];target.setdefault('TestingEnvironmentVariables',{})['HM_STATUS_PORT']=origin.rsplit(':',1)[1]
         target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app');path=out/'status.xctestrun';path.write_bytes(plistlib.dumps(config))
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         savedAppearance=subprocess.check_output(['xcrun','simctl','ui',DEVICE,'appearance'],text=True).strip().lower()
         subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',args.appearance],check=True)
-        for cmd in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:
+        for cmd in [['uninstall',DEVICE,bundle_id],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos',bundle_id]]:
             subprocess.run(['xcrun','simctl']+cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=cmd[0]!='uninstall')
         test = ('/testPaperHomeControlsAndNavigation' if args.paper_only else
                 '/testMemberOnlySeesConnectionWhenCountsAreUnavailable' if args.member_only else '')

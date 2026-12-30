@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native attention action routing against invented local HMC state; never a real update."""
 import argparse, hashlib, json, pathlib, plistlib, re, runpy, subprocess
+from app_bundle import app_bundle_id
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
 CHECKS = {"testHmcAttentionUpdatesInlineOnce", "testManagedUpdateStillUsesManagedOperation", "testRefreshUsesDeclaredOperation", "testUnknownActionDoesNotGuessAnOperation", "testRulesetOpenAndVisibleAcknowledge", "testAccessOpensFilteredAudit", "testMissingAndUnsafeDestinationsDescribeReport", "testRedReasonCancelRefusalAndRetry", "testBusyAndAcknowledgedUpdates", "testLargeTextActions", "testDarkActions"}
@@ -75,10 +76,11 @@ def main():
         target = list(helpers["xctestrun_targets"](config))[0]
         target.setdefault("TestingEnvironmentVariables", {})["HM_UPDATE_PORT"] = origin.rsplit(":", 1)[1]
         target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         run = out / "update.xctestrun"; run.write_bytes(plistlib.dumps(config))
         original_appearance = subprocess.check_output(["xcrun", "simctl", "ui", DEVICE, "appearance"], text=True).strip()
         subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", args.appearance], check=True)
-        for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, target["UITargetAppPath"]], ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+        for command in [["uninstall", DEVICE, bundle_id], ["install", DEVICE, target["UITargetAppPath"]], ["privacy", DEVICE, "revoke", "photos", bundle_id]]:
             subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
         with (out / "test.log").open("w") as log:
             result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run), "-destination", "platform=iOS Simulator,id=" + DEVICE,
