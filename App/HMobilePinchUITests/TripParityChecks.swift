@@ -3,7 +3,7 @@ import XCTest
 final class TripParityChecks: XCTestCase {
     @MainActor private func openTrip(large: Bool = false, dark: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_PHOTO_PORT"]!,
                                "-hmSignIn", "alice:alice-pass", "-layout.hmtrip.trip", "timeline", "-itinerary.hmtrip.trip", "t1",
                                "-AppleInterfaceStyle", dark ? "Dark" : "Light"]

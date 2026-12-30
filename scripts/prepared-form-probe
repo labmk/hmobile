@@ -10,6 +10,7 @@ import re
 import runpy
 import subprocess
 import time
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
@@ -89,10 +90,11 @@ def main():
         target = list(helpers["xctestrun_targets"](config))[0]
         target.setdefault("TestingEnvironmentVariables", {})["HM_PREPARE_PORT"] = origin.rsplit(":", 1)[1]
         target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         path = out / "prepared.xctestrun"
         path.write_bytes(plistlib.dumps(config))
-        for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, target["UITargetAppPath"]],
-                        ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+        for command in [["uninstall", DEVICE, bundle_id], ["install", DEVICE, target["UITargetAppPath"]],
+                        ["privacy", DEVICE, "revoke", "photos", bundle_id]]:
             subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
         with (out / "test.log").open("w") as log:
             result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path),
@@ -110,7 +112,7 @@ def main():
         actual_writes = {w["id"]: w["values"]["description"] for w in writes}
         unchanged = all(items[i]["description"] == ("Written by a person" if i in {"p4", "p5"} else "")
                         for i in ["p4", "p5", "p6", "p7"])
-        installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+        installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, bundle_id, "app"], text=True).strip())
         installed_hash = hashlib.sha256((installed / "HMobile.debug.dylib").read_bytes()).hexdigest()
         report = {"installedAppSHA256": installed_hash, "revision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
             "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),

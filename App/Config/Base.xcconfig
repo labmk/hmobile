@@ -5,7 +5,7 @@
 PRODUCT_NAME = HMobile
 // The app's bundle id; the share extension is <this>.share, the App Group group.<this>, the
 // shared Keychain group <team prefix><this> (docs/architecture.md). Local.xcconfig may change it.
-HM_BUNDLE_ID = com.arzumani.hmobile
+#include "BundleID.xcconfig"
 PRODUCT_BUNDLE_IDENTIFIER = $(HM_BUNDLE_ID)
 CODE_SIGN_ENTITLEMENTS = Config/App.entitlements
 IPHONEOS_DEPLOYMENT_TARGET = 17.0

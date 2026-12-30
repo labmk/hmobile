@@ -8,6 +8,7 @@ import pathlib
 import plistlib
 import runpy
 import subprocess
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
@@ -85,11 +86,12 @@ const x = new XMLHttpRequest(); x.open('GET', '/__language'); x.onload = () => {
         target = list(helpers["xctestrun_targets"](config))[0]
         target.setdefault("TestingEnvironmentVariables", {})["HM_WEB_PORT"] = origin.rsplit(":", 1)[1]
         target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         path = out / "web.xctestrun"
         path.write_bytes(plistlib.dumps(config))
-        for command in [["uninstall", args.device, "com.arzumani.hmobile"],
+        for command in [["uninstall", args.device, bundle_id],
                         ["install", args.device, target["UITargetAppPath"]],
-                        ["privacy", args.device, "revoke", "photos", "com.arzumani.hmobile"]]:
+                        ["privacy", args.device, "revoke", "photos", bundle_id]]:
             subprocess.run(["xcrun", "simctl"] + command, check=command[0] != "uninstall", stdout=subprocess.DEVNULL)
         appearance_command = ["xcrun", "simctl", "ui", args.device, "appearance"]
         prior = subprocess.check_output(appearance_command, text=True).strip().lower()
@@ -103,7 +105,7 @@ const x = new XMLHttpRequest(); x.open('GET', '/__language'); x.onload = () => {
         finally:
             if prior in ("light", "dark"): subprocess.run([*appearance_command, prior], check=True)
         container = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", args.device,
-                                                          "com.arzumani.hmobile", "data"], text=True).strip())
+                                                          bundle_id, "data"], text=True).strip())
         temporary = list((container / "tmp").glob("web-download-*"))
         outcomes = re.findall(r"Test Case '-\[HMobilePinchUITests.WebInteractionChecks (\w+)\]' (passed|failed)", (out / "test.log").read_text())
         expected = {"testBlobDownload", "testGeneratedBlobDownload", "testLinkDownload", "testResponseDownload", "testDialogsAndPooledNewWindow", "testMountedPaletteFollowsDevice", "testPagesAskForTheHouseholdLanguage"}

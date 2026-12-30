@@ -6,6 +6,7 @@ import pathlib
 import plistlib
 import runpy
 import subprocess
+from app_bundle import app_bundle_id
 root = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--products', type=pathlib.Path, required=True,
@@ -44,8 +45,9 @@ try:
     sim('boot',device)
     sim('bootstatus',device,'-b')
     app = products/'Debug-iphonesimulator/HMobile.app'
+    bundle_id = app_bundle_id(app)
     sim('install',device,str(app))
-    sim('privacy',device,'grant','photos','com.arzumani.hmobile')
+    sim('privacy',device,'grant','photos',bundle_id)
     with fixture['start'](root,out,'three',configure=configure,pages=pages) as (origin,_):
         config = plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes())
         config = helpers['expand_testroot'](config,products)

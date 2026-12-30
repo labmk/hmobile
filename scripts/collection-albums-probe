@@ -4,8 +4,8 @@ Never signs in to live HMC. Keeps Photos identity proof and screenshots in --out
 """
 import argparse,copy,hashlib,json,pathlib,plistlib,re,runpy,subprocess,threading
 from urllib.parse import urlsplit,parse_qs
+from app_bundle import app_bundle_id
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-APP='com.arzumani.hmobile'
 def cmd(args):return subprocess.check_output(args,text=True).strip()
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--large',action='store_true');p.add_argument('--board',action='store_true');p.add_argument('--outgoing',action='store_true');args=p.parse_args()
@@ -139,10 +139,11 @@ def main():
         helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'));products=args.runner.resolve()/'Build/Products'
         config=helpers['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()),products)
         target=list(helpers['xctestrun_targets'](config))[0];target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app')
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         runner=products/'Debug-iphonesimulator/HMobilePinchUITests-Runner.app'
         runner_id=plistlib.loads((runner/'Info.plist').read_bytes())['CFBundleIdentifier']
         for app in [pathlib.Path(target['UITargetAppPath']),runner]:subprocess.run(['xcrun','simctl','install',device,str(app)],check=True,stdout=subprocess.DEVNULL)
-        for bundle in [APP,runner_id]:subprocess.run(['xcrun','simctl','privacy',device,'grant','photos',bundle],check=True)
+        for bundle in [bundle_id,runner_id]:subprocess.run(['xcrun','simctl','privacy',device,'grant','photos',bundle],check=True)
         test='testDeviceAlbumOnlyPublishesProspectiveChanges' if args.outgoing else 'testExplicitConsentCompleteSyncReorderRetryScopeAndTombstone'
         with fixture['start'](ROOT,out,'three',configure=configure) as (origin,_):
             target.setdefault('TestingEnvironmentVariables',{}).update(HM_ALBUMS_PORT=origin.rsplit(':',1)[1],HM_ALBUMS_LARGE='1' if args.large else '0',HM_ALBUMS_BOARD='1' if args.board else '0',HM_ALBUMS_OUTGOING='1' if args.outgoing else '0')

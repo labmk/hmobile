@@ -13,7 +13,7 @@ import WidgetKit
     private var launcher: CarriedLauncher?
     private var readers: [String: CarriedReader] = [:]
     private var opening: [CarriedIdentity: Task<CarriedReader, Error>] = [:]
-    private static let launchLog = OSSignposter(subsystem: "com.arzumani.hmobile", category: "Startup")
+    private static let launchLog = OSSignposter(subsystem: Shared.appBundle, category: "Startup")
     private var onlineOnly: [String: AppEntry] = [:]
     private var jobs: [String: Task<Void, Never>] = [:]
     private var reruns: Set<String> = []

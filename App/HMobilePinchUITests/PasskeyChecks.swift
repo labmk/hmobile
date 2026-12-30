@@ -8,7 +8,7 @@ final class PasskeyChecks: XCTestCase {
     }
     @MainActor private func launch() -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_PASSKEY_PORT"]!]
         app.launch()
         let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow"])).firstMatch

@@ -7,7 +7,7 @@ final class ArchiveFoldersChecks: XCTestCase {
 
     @MainActor private func open(_ who: String, _ more: [String] = []) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-AppleLocale", "en_US", "-hmSignIn", who + ":" + who + "-pass"] + more
         app.launch()
         let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.firstMatch.buttons

@@ -26,7 +26,7 @@ final class MediaPeopleChecks: XCTestCase {
     }
     @MainActor private func openFixture() -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmPinchGalleryKey", "grid.hmfoto.photo",
             "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_PEOPLE_PORT"]!,
             "-hmSignIn", "alice:alice-pass", "-grid.hmfoto.photo.group", "none"]

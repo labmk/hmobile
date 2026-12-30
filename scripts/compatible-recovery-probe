@@ -7,6 +7,7 @@ import pathlib
 import plistlib
 import runpy
 import subprocess
+from app_bundle import app_bundle_id
 root = pathlib.Path(__file__).resolve().parents[1]
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--products', type=pathlib.Path, required=True,
@@ -51,10 +52,11 @@ try:
     sim('boot',device)
     sim('bootstatus',device,'-b')
     app = products/'Debug-iphonesimulator/HMobile.app'
+    bundle_id = app_bundle_id(app)
     sim('install',device,str(app))
-    sim('privacy',device,'revoke','photos','com.arzumani.hmobile')
+    sim('privacy',device,'revoke','photos',bundle_id)
     with fixture['start'](root,out,'three',configure=configure) as (origin,_):
-        group = pathlib.Path(sim('get_app_container', device, 'com.arzumani.hmobile', 'group.com.arzumani.hmobile'))
+        group = pathlib.Path(sim('get_app_container', device, bundle_id, 'group.' + bundle_id))
         port = origin.rsplit(':', 1)[1]
         queue = group / 'Uploads' / f'http-127.0.0.1-{port}' / 'alice'
         (queue / 'files').mkdir(parents=True)

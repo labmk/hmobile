@@ -3,7 +3,7 @@ import XCTest
 final class EuropeanFormatChecks: XCTestCase {
     @MainActor func testUSRegionAndTwelveHourPreference() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_FORMAT_PORT"]!,
             "-hmSignIn", "alice:alice-pass", "-AppleLocale", "en_US", "-AppleLanguages", "(en)",
             "-AppleICUForce12HourTime", "YES", "-grid.demo.photo.group", "none"]

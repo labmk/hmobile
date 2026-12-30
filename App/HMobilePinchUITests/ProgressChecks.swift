@@ -4,7 +4,7 @@ import UIKit
 final class ProgressChecks: XCTestCase {
     @MainActor private func launch(_ user: String = "alice", large: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_PROGRESS_PORT"]!,
                                "-hmSignIn", user + ":" + user + "-pass"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL", "-hmProgressReduceMotion"] }
@@ -183,7 +183,7 @@ final class UploadPauseChecks: XCTestCase {
     }
     @MainActor func testPauseFinishesRunningAndResumeDoesNotDuplicate() async throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let user = ProcessInfo.processInfo.environment["HM_PAUSE_USER"]!
         // Resolve notification permission with an empty queue. The system dialog
         // can make the scene inactive and legitimately hand pending files to iOS.
@@ -269,7 +269,7 @@ final class UploadPauseChecks: XCTestCase {
     }
     @MainActor func testPhotoBacklogCountsBeyondTheStagedBatch() async throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let user = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_PAUSE_USER"])
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-hmSignIn", user + ":" + user + "-pass"]
         if ProcessInfo.processInfo.environment["HM_PAUSE_LARGE"] == "1" {
@@ -313,7 +313,7 @@ final class UploadPauseChecks: XCTestCase {
 
     @MainActor func testTransientUploadRecoversWithoutRetryOrRelaunch() async throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let user = ProcessInfo.processInfo.environment["HM_PAUSE_USER"]!
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-hmSignIn", user + ":" + user + "-pass", "-hmSeedUploads", "5"]
         app.launch(); defer { app.terminate() }

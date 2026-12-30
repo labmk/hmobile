@@ -5,12 +5,12 @@ final class DocumentScanChecks: XCTestCase {
         continueAfterFailure = false
         let origin = "http://127.0.0.1:" + (try XCTUnwrap(ProcessInfo.processInfo.environment["HM_SCAN_PORT"]))
         let user = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_SCAN_SIGN_IN"])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmScanProbe", "-hmcOrigin", origin, "-hmSignIn", user]
         app.launch()
 
         let labels = app.staticTexts["scan-shortcut-labels"]
-        let scan = app.buttons["com.arzumani.hmobile.scan"]
+        let scan = app.buttons[TestApp.bundleID + ".scan"]
         XCTAssertTrue(scan.waitForExistence(timeout: 20))
         XCTAssertEqual(labels.label, "Scan")
 

@@ -40,7 +40,7 @@ struct AppHost: View {
     @State private var changed = false
 
     enum Phase { case loading, native(AppViewsModel), web, failed(String) }
-    private static let launchLog = OSSignposter(subsystem: "com.arzumani.hmobile", category: "Startup")
+    private static let launchLog = OSSignposter(subsystem: Shared.appBundle, category: "Startup")
     private struct SettingsRoute: Hashable { let app: String; var kind: String? = nil }
     var body: some View {
         if let showing { found(showing) } else { screen }

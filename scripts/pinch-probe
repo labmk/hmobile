@@ -14,6 +14,7 @@ import runpy
 import shutil
 import subprocess
 import sys
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEFAULT_DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
@@ -287,6 +288,7 @@ def run_revision(revision, output, device, runner, full=False, input_target="pat
              "-destination", "platform=iOS Simulator,id=" + device, "-derivedDataPath", str(derived), "build"],
             log=work / "build.log")
     app = derived / "Build/Products/Debug-iphonesimulator/HMobile.app"
+    bundle_id = app_bundle_id(app)
     with (app / "Info.plist").open("rb") as stream:
         version = plistlib.load(stream).get("CFBundleShortVersionString")
     candidates = list((runner / "Build/Products").glob("HMobilePinch_*.xctestrun"))
@@ -299,7 +301,7 @@ def run_revision(revision, output, device, runner, full=False, input_target="pat
     if len(targets) != 1:
         raise RuntimeError("expected exactly one UI-test target")
     targets[0]["UITargetAppPath"] = str(app)
-    targets[0]["UITargetAppBundleIdentifier"] = "com.arzumani.hmobile"
+    targets[0]["UITargetAppBundleIdentifier"] = bundle_id
     targets[0].setdefault("EnvironmentVariables", {})["HM_PINCH_TARGET"] = input_target
     targets[0].setdefault("TestingEnvironmentVariables", {})["HM_PINCH_TARGET"] = input_target
     if fixture:
@@ -312,9 +314,9 @@ def run_revision(revision, output, device, runner, full=False, input_target="pat
     with generated.open("wb") as stream:
         plistlib.dump(config, stream)
     # The app container is disposable test state. Never delete the simulator photo library.
-    command(["xcrun", "simctl", "uninstall", device, "com.arzumani.hmobile"], check=False)
+    command(["xcrun", "simctl", "uninstall", device, bundle_id], check=False)
     command(["xcrun", "simctl", "install", device, str(app)])
-    command(["xcrun", "simctl", "privacy", device, "revoke", "photos", "com.arzumani.hmobile"])
+    command(["xcrun", "simctl", "privacy", device, "revoke", "photos", bundle_id])
     bundle = work / "probe.xcresult"
     test = "testAcceptance" if full else "testHistoricalColumns"
     result = command(["xcodebuild", "test-without-building", "-xctestrun", str(generated),

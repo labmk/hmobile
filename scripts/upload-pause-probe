@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Invented native upload pause/relaunch/resume with independent transport counts."""
 import argparse, os, hashlib, json, pathlib, plistlib, re, runpy, subprocess, threading, time
+from app_bundle import app_bundle_id
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = os.environ.get('HM_SIMULATOR_UDID', 'EFCF49F6-4A74-422E-B934-E97F234238B9')
 def main():
@@ -42,11 +43,12 @@ def main():
         products=a.runner.resolve()/'Build/Products';app=products/'Debug-iphonesimulator/HMobile.app'
         config=helpers['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()),products)
         target=list(helpers['xctestrun_targets'](config))[0];target.setdefault('TestingEnvironmentVariables',{})['HM_PAUSE_PORT']=origin.rsplit(':',1)[1];target['UITargetAppPath']=str(app);target['TestingEnvironmentVariables']['HM_PAUSE_USER']=user
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         if a.home_status:target['TestingEnvironmentVariables']['HM_PAUSE_HOME_STATUS']='1'
         if a.large:target['TestingEnvironmentVariables']['HM_PAUSE_LARGE']='1'
         run=out/'pause.xctestrun';run.write_bytes(plistlib.dumps(config))
         app_hash=hashlib.sha256((app/'HMobile.debug.dylib').read_bytes()).hexdigest()
-        for command in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,str(app)],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:
+        for command in [['uninstall',DEVICE,bundle_id],['install',DEVICE,str(app)],['privacy',DEVICE,'revoke','photos',bundle_id]]:
             subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=command[0]!='uninstall')
         if a.photo_backlog:
             # Run on a fresh Simulator. iOS may also include stock sample photos in Recents.
@@ -56,7 +58,7 @@ def main():
                 path.write_bytes(fixture['png'](200, 200, i))
                 paths.append(str(path))
             subprocess.run(['xcrun','simctl','addmedia',DEVICE,*paths],check=True)
-            subprocess.run(['xcrun','simctl','privacy',DEVICE,'grant','photos','com.arzumani.hmobile'],check=True)
+            subprocess.run(['xcrun','simctl','privacy',DEVICE,'grant','photos',bundle_id],check=True)
         try:
             case='testPauseFinishesRunningAndResumeDoesNotDuplicate'
             if a.recovery:case='testTransientUploadRecoversWithoutRetryOrRelaunch'

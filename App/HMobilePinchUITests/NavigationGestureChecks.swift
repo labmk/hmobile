@@ -11,7 +11,7 @@ final class NavigationGestureChecks: XCTestCase {
     @MainActor private func launch() -> XCUIApplication {
         continueAfterFailure = false
         XCUIDevice.shared.orientation = .portrait
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmcOrigin", origin, "-hmPinchProbe", "-layout.hmfoto.photograph", "gallery"]
         if fixture { app.launchArguments += ["-hmSignIn", "alice:alice-pass", "-hmPinchGalleryKey", "grid.demo.photo", "-grid.demo.photo.group", "none"] }
         app.launch()
@@ -54,7 +54,7 @@ final class NavigationGestureChecks: XCTestCase {
         let until = Date().addingTimeInterval(8)
         while Date() < until && !predicate() { Thread.sleep(forTimeInterval: 0.1) }
         let passed = predicate()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         var state: [String: Any] = ["home": home(app), "pageOne": app.staticTexts["Navigation page one"].exists,
             "pageTwo": app.staticTexts["Navigation page two"].exists, "pageThree": app.staticTexts["Navigation page three"].exists]
         if app.webViews.firstMatch.exists {

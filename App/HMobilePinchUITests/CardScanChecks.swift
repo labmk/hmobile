@@ -6,7 +6,7 @@ final class CardScanChecks: XCTestCase {
     @MainActor private func start(_ user: String, language: String) throws -> XCUIApplication {
         continueAfterFailure = false
         let port = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_CARDS_PORT"])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + port, "-hmSignIn", user + ":" + user + "-pass",
                                "-AppleLanguages", "(" + language + ")", "-hmLanguage", language]
         app.launch()

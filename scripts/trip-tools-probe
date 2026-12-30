@@ -2,6 +2,7 @@
 """Declared trip tools with invented state, typed originals and independently checked mutations."""
 import argparse, copy, os, hashlib, json, pathlib, plistlib, re, runpy, subprocess
 from urllib.parse import parse_qs, urlsplit
+from app_bundle import app_bundle_id
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 DEVICE = os.environ.get("HM_PROBE_DEVICE", "EFCF49F6-4A74-422E-B934-E97F234238B9")
 CHECKS={'testEmptyTripOffersADocument','testToolsFilesAndBack','testScopedDocumentSearch','testConditionalEditRefusalAndDraft','testNotesCreateEditDelete','testManualCreateDeleteAndCancel','testMissingFilesAndRefusedArchive','testLargeTools','testExpandedFieldsWrapFully'}
@@ -114,9 +115,10 @@ def main():
     start=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))['start'];helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'));revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
     with start(ROOT,out,'three',configure=configure) as (origin,_):
         products=args.runner.resolve()/'Build/Products';config=plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes());config=helpers['expand_testroot'](config,products);target=list(helpers['xctestrun_targets'](config))[0];target.setdefault('TestingEnvironmentVariables',{})['HM_TRIP_TOOLS_PORT']=origin.rsplit(':',1)[1];target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app');run=out/'tools.xctestrun';run.write_bytes(plistlib.dumps(config))
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         appearance=subprocess.check_output(['xcrun','simctl','ui',DEVICE,'appearance'],text=True).strip();subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',args.appearance],check=True)
         try:
-            for command in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,check=command[0]!='uninstall')
+            for command in [['uninstall',DEVICE,bundle_id],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos',bundle_id]]:subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,check=command[0]!='uninstall')
             with (out/'test.log').open('w') as log:result=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(run),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/TripToolsChecks'+('/'+args.only if args.only else ''),'-resultBundlePath',str(out/'tools.xcresult')],stdout=log,stderr=subprocess.STDOUT)
         finally:
             if appearance in ['light','dark']:subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',appearance],check=True)

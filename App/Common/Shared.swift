@@ -10,7 +10,12 @@ enum Shared {
     }
 
     /// The app's bundle id, also from inside the extension.
-    static let appBundle = info("HMAppBundle") ?? "com.arzumani.hmobile"
+    static let appBundle: String = {
+        guard let id = info("HMAppBundle") else {
+            preconditionFailure("HMAppBundle is missing from Info.plist")
+        }
+        return id
+    }()
     static let appGroup = info("HMAppGroup") ?? "group.\(appBundle)"
     static let keychainGroup = info("HMKeychainGroup")
     /// The extension's background session; iOS wakes the app with it when the extension is gone.

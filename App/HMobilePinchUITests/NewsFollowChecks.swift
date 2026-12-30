@@ -6,7 +6,7 @@ final class NewsFollowChecks: XCTestCase {
 
     @MainActor private func open(_ who: String, carried: Bool = false) -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-AppleLocale", "en_US", "-hmSignIn", who + ":" + who + "-pass"]
         if carried { app.launchArguments.append("-hmCarriedProbe") }
         app.launch()

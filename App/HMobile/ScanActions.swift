@@ -2,7 +2,7 @@ import HMSDK
 import SwiftUI
 
 struct ScanShortcut: Identifiable {
-    static let type = "com.arzumani.hmobile.scan"
+    static let type = Shared.appBundle + ".scan"
     let id = UUID()
     let origin: String
     let account: String

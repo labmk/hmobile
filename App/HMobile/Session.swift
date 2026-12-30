@@ -28,7 +28,7 @@ final class Session {
     let push = PushModel()
     private(set) var carried: CarriedLibrary?
     private(set) var collectionAlbums: CollectionAlbums?
-    private static let launchLog = OSSignposter(subsystem: "com.arzumani.hmobile", category: "Startup")
+    private static let launchLog = OSSignposter(subsystem: Shared.appBundle, category: "Startup")
     private var identityKey: String { "carried.account." + CarriedIdentity(origin: origin, account: "", app: "_identity").storageKey }
 
     private func activate(_ account: String, verified: Bool) async {

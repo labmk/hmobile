@@ -73,6 +73,7 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		B1050000000000000000000C /* UITests.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = UITests.xcconfig; sourceTree = "<group>"; };
 		B42800000000000000000002 /* PaperHeader.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Common/PaperHeader.swift; sourceTree = "<group>"; };
 		B42800000000000000000004 /* ThemeTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Common/ThemeTokens.swift; sourceTree = "<group>"; };
  B20600000000000000000004 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Common/WorkProgress.swift; sourceTree = "<group>"; };
@@ -183,6 +184,7 @@
 			isa = PBXGroup;
 			children = (
 				A10000000000000000000010 /* Base.xcconfig */,
+				B1050000000000000000000C /* UITests.xcconfig */,
 				A10000000000000000000011 /* Info.plist */,
 				A10000000000000000000012 /* stamp-version */,
 				A10000000000000000000033 /* Share.xcconfig */,
@@ -620,8 +622,8 @@
 			};
 			name = Release;
 		};
-		B10500000000000000000008 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = com.arzumani.hmobile.pinchUITests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_VERSION = 6.0; TARGETED_DEVICE_FAMILY = 1; INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Checks invented Simulator albums."; INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Creates invented Simulator fixtures."; SWIFT_OBJC_BRIDGING_HEADER = HMobilePinchUITests/PinchInput.h; TEST_TARGET_NAME = HMobile;}; name = Debug; };
-		B10500000000000000000009 = {isa = XCBuildConfiguration; buildSettings = {CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_BUNDLE_IDENTIFIER = com.arzumani.hmobile.pinchUITests; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_VERSION = 6.0; TARGETED_DEVICE_FAMILY = 1; INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Checks invented Simulator albums."; INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Creates invented Simulator fixtures."; SWIFT_OBJC_BRIDGING_HEADER = HMobilePinchUITests/PinchInput.h; TEST_TARGET_NAME = HMobile;}; name = Release; };
+		B10500000000000000000008 = {isa = XCBuildConfiguration; baseConfigurationReference = B1050000000000000000000C /* UITests.xcconfig */; buildSettings = {CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_VERSION = 6.0; TARGETED_DEVICE_FAMILY = 1; INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Checks invented Simulator albums."; INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Creates invented Simulator fixtures."; SWIFT_OBJC_BRIDGING_HEADER = HMobilePinchUITests/PinchInput.h; TEST_TARGET_NAME = HMobile;}; name = Debug; };
+		B10500000000000000000009 = {isa = XCBuildConfiguration; baseConfigurationReference = B1050000000000000000000C /* UITests.xcconfig */; buildSettings = {CODE_SIGN_STYLE = Automatic; GENERATE_INFOPLIST_FILE = YES; IPHONEOS_DEPLOYMENT_TARGET = 17.0; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SUPPORTED_PLATFORMS = "iphoneos iphonesimulator"; SWIFT_VERSION = 6.0; TARGETED_DEVICE_FAMILY = 1; INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "Checks invented Simulator albums."; INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "Creates invented Simulator fixtures."; SWIFT_OBJC_BRIDGING_HEADER = HMobilePinchUITests/PinchInput.h; TEST_TARGET_NAME = HMobile;}; name = Release; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */

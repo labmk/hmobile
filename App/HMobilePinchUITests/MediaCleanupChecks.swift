@@ -26,7 +26,7 @@ final class MediaCleanupChecks: XCTestCase {
     }
     @MainActor func testContentFiltersCompletePartsAndDeletion() async throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin.absoluteString, "-hmSignIn", "alice:alice-pass"]
         app.launch()
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
@@ -71,7 +71,7 @@ final class MediaCleanupChecks: XCTestCase {
 
     @MainActor func testBoardDeleteChecksCurrentPolicyAndConfirmsExactlyOnePhoto() async throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let originalIDs = activeAssetIDs()
         XCTAssertEqual(originalIDs.count, 2)
         let photos = OwnedPhotoLibrary()
@@ -131,7 +131,7 @@ final class MediaCleanupChecks: XCTestCase {
         let album = try await photos.create(.album("Invented gallery verification"), reserve: { _ in })
         try await photos.replaceAlbum(album, title: "Invented gallery verification", assets: originals.sorted())
 
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin.absoluteString, "-hmSignIn", "alice:alice-pass",
                                "-hmPhotoAlbums", "(\"\(album)\")"]
         app.launch(); defer { app.terminate() }
@@ -196,7 +196,7 @@ final class MediaCleanupChecks: XCTestCase {
         let owned = try XCTUnwrap(fixtureAsset(named: "Invented-Delete.png"))
         let album = try await photos.create(.album("Invented outbound deletes"), reserve: { _ in })
         try await photos.replaceAlbum(album, title: "Invented outbound deletes", assets: originalIDs.subtracting([random]).sorted())
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin.absoluteString, "-hmSignIn", "alice:alice-pass",
                                "-hmPhotoAlbums", "(\"\(album)\")"]
         app.launch(); defer { app.terminate() }
@@ -249,7 +249,7 @@ final class MediaCleanupChecks: XCTestCase {
         }.value
         let album = try await photoLibrary.create(.album("Invented automatic cleanup"), reserve: { _ in })
         try await photoLibrary.replaceAlbum(album, title: "Invented automatic cleanup", assets: photos.sorted())
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin.absoluteString, "-hmSignIn", "alice:alice-pass",
                                "-hmPhotoAlbums", "(\"\(album)\")"]
         app.launch(); defer { app.terminate() }
@@ -302,7 +302,7 @@ final class MediaCleanupChecks: XCTestCase {
         let originalPixels = try await photoImageData(id)
         let album = try await photoLibrary.create(.album("Invented correction"), reserve: { _ in })
         try await photoLibrary.replaceAlbum(album, title: "Invented correction", assets: [id])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin.absoluteString, "-hmSignIn", "alice:alice-pass",
                                "-hmPhotoAlbums", "(\"\(album)\")"]
         app.launch()

@@ -11,6 +11,7 @@ import runpy
 import secrets
 import subprocess
 from urllib.parse import parse_qs, urlencode, urlsplit
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
@@ -80,8 +81,9 @@ def main():
         target = list(helpers["xctestrun_targets"](config))[0]
         target.setdefault("TestingEnvironmentVariables", {})["HM_PASSKEY_PORT"] = origin.rsplit(":", 1)[1]
         target["UITargetAppPath"] = str(app)
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         run = out / "passkeys.xctestrun"; run.write_bytes(plistlib.dumps(config))
-        for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, str(app)], ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+        for command in [["uninstall", DEVICE, bundle_id], ["install", DEVICE, str(app)], ["privacy", DEVICE, "revoke", "photos", bundle_id]]:
             subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
         with (out / "test.log").open("w") as log:
             result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run), "-destination", "platform=iOS Simulator,id=" + DEVICE,
@@ -91,7 +93,7 @@ def main():
     expected = {args.only} if args.only else CASES
     wanted = ([{"path": "/_hmc/api/passkeys/invented-key/rename", "body": {"nickname": "Renamed invented phone"}}, {"path": "/_hmc/api/passkeys/invented-key/delete", "body": {}}]
         if "testSystemBrowserHandoffAndAccountManagement" in expected else [])
-    installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+    installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, bundle_id, "app"], text=True).strip())
     digest = lambda path: hashlib.sha256((path / "HMobile.debug.dylib").read_bytes()).hexdigest()
     app_info = plistlib.loads((installed / "Info.plist").read_bytes())
     names = {key: app_info.get(key) for key in ["CFBundleName", "CFBundleDisplayName"]}

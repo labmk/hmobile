@@ -9,7 +9,7 @@ final class GalleryLoadingChecks: XCTestCase {
     @MainActor private func open(_ mode: String = "normal") -> XCUIApplication {
         continueAfterFailure = false
         _ = control("reset?mode=" + mode)
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmPinchGalleryKey", "grid.hmfoto.photo", "-hmcOrigin", origin,
             "-hmSignIn", "alice:alice-pass", "-grid.hmfoto.photo", "2", "-grid.hmfoto.photo.group", "none"]
         app.launch()
@@ -97,7 +97,7 @@ final class GalleryLoadingChecks: XCTestCase {
     @MainActor func testListPublishesBeforeOptionalResources() {
         continueAfterFailure = false
         _ = control("reset?mode=optional")
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-hmSignIn", "alice:alice-pass"]
         app.launch()
         defer { _ = control("release-histogram"); _ = control("release"); app.terminate() }
@@ -121,7 +121,7 @@ final class GalleryLoadingChecks: XCTestCase {
     }
 
     @MainActor func testColdSnapshotKeepsAPageBoundary() {
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         for stage in ["paging-seed", "paging-reopen"] {
             app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-hmCacheProbe", stage]
             app.launch()

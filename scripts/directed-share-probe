@@ -3,7 +3,6 @@
 import argparse,copy,hashlib,json,pathlib,plistlib,re,runpy,subprocess,threading
 from urllib.parse import urlsplit,parse_qs
 ROOT=pathlib.Path(__file__).resolve().parents[1]
-APP='com.arzumani.hmobile'
 def cmd(args):return subprocess.check_output(args,text=True).strip()
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--runner',type=pathlib.Path,required=True);p.add_argument('--output',type=pathlib.Path,required=True);p.add_argument('--large',action='store_true')

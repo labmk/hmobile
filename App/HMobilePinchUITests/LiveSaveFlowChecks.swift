@@ -3,7 +3,7 @@ import XCTest
 final class LiveSaveFlowChecks: XCTestCase {
     @MainActor func testPairedAndOriginalSave() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_PHOTO_PORT"]!,
                                "-hmSignIn", "alice:alice-pass", "-layout.hmfoto.photo", "gallery"]
         app.launch()

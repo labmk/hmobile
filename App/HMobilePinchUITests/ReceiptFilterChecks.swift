@@ -4,7 +4,7 @@ final class ReceiptFilterChecks: XCTestCase {
     @MainActor private func launch(_ user: String) throws -> XCUIApplication {
         continueAfterFailure = false
         let port = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_RECEIPTS_PORT"])
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:\(port)",
                                "-hmSignIn", "\(user):\(user)-pass"]
         app.launch()

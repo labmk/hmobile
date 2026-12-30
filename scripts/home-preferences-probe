@@ -2,6 +2,7 @@
 """Invented launcher drag/default checks with independent server-owned preference readback."""
 import argparse, copy, hashlib, json, pathlib, plistlib, re, runpy, subprocess, threading
 from urllib.parse import urlsplit, parse_qs
+from app_bundle import app_bundle_id
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 DEVICE='EFCF49F6-4A74-422E-B934-E97F234238B9'
 def main():
@@ -47,9 +48,10 @@ def main():
         products=args.runner.resolve()/'Build/Products';config=plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes());config=helpers['expand_testroot'](config,products)
         target=list(helpers['xctestrun_targets'](config))[0];target.setdefault('TestingEnvironmentVariables',{}).update(HM_HOME_PORT=origin.rsplit(':',1)[1],HM_HOME_LARGE='1' if args.large else '0')
         target['UITargetAppPath']=str(products/'Debug-iphonesimulator/HMobile.app');path=out/'home.xctestrun';path.write_bytes(plistlib.dumps(config))
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         saved=subprocess.check_output(['xcrun','simctl','ui',DEVICE,'appearance'],text=True).strip().lower();subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance','dark' if args.large else 'light'],check=True)
         try:
-            for cmd in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:subprocess.run(['xcrun','simctl']+cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=cmd[0]!='uninstall')
+            for cmd in [['uninstall',DEVICE,bundle_id],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos',bundle_id]]:subprocess.run(['xcrun','simctl']+cmd,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,check=cmd[0]!='uninstall')
             with (out/'test.log').open('w') as log:r=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(path),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/HomePreferenceChecks','-resultBundlePath',str(out/'home.xcresult')],stdout=log,stderr=subprocess.STDOUT)
         finally:subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',saved],check=True)
         scenarios.append(copy.deepcopy(state))

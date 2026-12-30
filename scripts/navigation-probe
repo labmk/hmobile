@@ -8,6 +8,7 @@ import plistlib
 import runpy
 import shutil
 import subprocess
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 pinch = runpy.run_path(str(ROOT / "scripts/pinch-probe"))
@@ -49,11 +50,12 @@ def main():
             targets[0].setdefault("TestingEnvironmentVariables", {})["HM_NAV_PORT"] = service[0].rsplit(":", 1)[1]
         app = products / "Debug-iphonesimulator/HMobile.app"
         targets[0]["UITargetAppPath"] = str(app)
+        bundle_id = app_bundle_id(targets[0]["UITargetAppPath"])
         configpath = out / "navigation.xctestrun"
         configpath.write_bytes(plistlib.dumps(config))
-        command(["xcrun", "simctl", "uninstall", args.device, "com.arzumani.hmobile"], check=False)
+        command(["xcrun", "simctl", "uninstall", args.device, bundle_id], check=False)
         command(["xcrun", "simctl", "install", args.device, str(app)])
-        command(["xcrun", "simctl", "privacy", args.device, "revoke", "photos", "com.arzumani.hmobile"])
+        command(["xcrun", "simctl", "privacy", args.device, "revoke", "photos", bundle_id])
         method = "testFixtureNativeAndWebHistory" if service else "testLiveNativeRoots"
         result = command(["xcodebuild", "test-without-building", "-xctestrun", str(configpath),
             "-destination", "platform=iOS Simulator,id=" + args.device, "-parallel-testing-enabled", "NO",

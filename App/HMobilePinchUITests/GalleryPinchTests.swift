@@ -96,7 +96,7 @@ final class GalleryPinchTests: XCTestCase {
     }
 
     @MainActor private func inspectStyle() -> [String: Any] {
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = arguments()
         app.launch()
         defer { app.terminate() }
@@ -122,7 +122,7 @@ final class GalleryPinchTests: XCTestCase {
     @MainActor private func run(mode: String, start: Int, target: Int, scale: CGFloat, capture: Bool = false) -> [String: Any] {
         var row: [String: Any] = ["mode": mode, "start": start, "target": target,
                                   "validInput": false, "columnsPassed": false]
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         XCUIDevice.shared.orientation = .portrait
         app.launchArguments = arguments(start: start)
         app.launch()
@@ -273,7 +273,7 @@ final class GalleryPinchTests: XCTestCase {
     }
     @MainActor private func tiles(_ viewport: XCUIElement) -> [VisibleTile] {
         var result: [VisibleTile] = []
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let hud = app.descendants(matching: .any).matching(identifier: "hm.pinch.probe").firstMatch
         guard let values = read(hud)["viewportFrame"] as? [Double], values.count == 4 else { return [] }
         let clip = CGRect(x: values[0], y: values[1], width: values[2], height: values[3]).intersection(app.frame)

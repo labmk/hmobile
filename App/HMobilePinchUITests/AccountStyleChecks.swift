@@ -5,7 +5,7 @@ import XCTest
 final class AccountStyleChecks: XCTestCase {
     @MainActor func testStyleRedrawsTheTilesAndARefusalKeepsTheTick() throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_STYLE_PORT"]!, "-hmSignIn", "bob:bob-pass"]
         app.launch(); defer { app.terminate() }
         let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons.matching(NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow"])).firstMatch

@@ -10,6 +10,7 @@ import re
 import runpy
 import subprocess
 import sys
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
@@ -182,11 +183,12 @@ def main():
         target.setdefault("TestingEnvironmentVariables", {})["HM_PICKER_PORT"] = origin.rsplit(":", 1)[1]
         target["TestingEnvironmentVariables"]["HM_PICKER_LARGE"] = "1" if args.large else "0"
         target["UITargetAppPath"] = str(app)
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         run = out / "pickers.xctestrun"; run.write_bytes(plistlib.dumps(config_run))
         appearance = subprocess.check_output(["xcrun", "simctl", "ui", DEVICE, "appearance"], text=True).strip()
         subprocess.run(["xcrun", "simctl", "ui", DEVICE, "appearance", args.appearance], check=True)
         try:
-            for command in [["uninstall", DEVICE, "com.arzumani.hmobile"], ["install", DEVICE, str(app)], ["privacy", DEVICE, "revoke", "photos", "com.arzumani.hmobile"]]:
+            for command in [["uninstall", DEVICE, bundle_id], ["install", DEVICE, str(app)], ["privacy", DEVICE, "revoke", "photos", bundle_id]]:
                 subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
             with (out / "test.log").open("w") as log:
                 result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run), "-destination", "platform=iOS Simulator,id=" + DEVICE,
@@ -227,7 +229,7 @@ def main():
             and second["body"] == {"location_lat": {"value": ""}, "location_lon": {"value": ""}})
     cities_ok = (all(q == {"country": "DE"} for q in city_requests) and bool(city_requests)) if args.only == "testHomeLocationPinMap" else city_requests == ([{"country": "DE"}] if "testLocationSettings" in expected else [])
     key = lambda value: json.dumps(value, sort_keys=True)
-    installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, "com.arzumani.hmobile", "app"], text=True).strip())
+    installed = pathlib.Path(subprocess.check_output(["xcrun", "simctl", "get_app_container", DEVICE, bundle_id, "app"], text=True).strip())
     digest = lambda path: hashlib.sha256((path / "HMobile.debug.dylib").read_bytes()).hexdigest()
     report = {"revision": revision, "finalRevision": subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip(),
               "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()), "cases": cases, "appearance": args.appearance,

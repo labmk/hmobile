@@ -7,7 +7,7 @@ final class SignInChecks: XCTestCase {
         continueAfterFailure = false
         let port = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_ADMIN_PORT"])
         let origin = "http://127.0.0.1:" + port
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-AppleLanguages", "(en)"]
         app.launch()
         defer { app.terminate() }
@@ -41,7 +41,7 @@ final class SignInChecks: XCTestCase {
 
     @MainActor func testCacheIsolation() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         let origin = "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_ADMIN_PORT"]!
         for stage in ["seed", "offline", "logout", "reopen", "expired", "reopen", "rejected", "reopen"] {
             app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", origin, "-hmCacheProbe", stage]
@@ -79,7 +79,7 @@ final class SignInChecks: XCTestCase {
     }
     @MainActor func testNativeSignInAndRevealRelease() {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_ADMIN_PORT"]!]
         app.launch(); defer { app.terminate() }
         let username = app.textFields["Username"]

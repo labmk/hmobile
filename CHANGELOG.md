@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.73.3
+
+- The app, extensions and simulator checks use the configured bundle ID.
+- The SDK test command explains how to set up a missing HMKit checkout.
+
 ## 1.73.2
 
 - First sign-in asks for your household's HMC address.

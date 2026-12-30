@@ -4,7 +4,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testHomeCarriedFailureRecovery() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -73,7 +73,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testPublishedTripRefresh() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -118,7 +118,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflineTripNoteManagement() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -185,7 +185,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflineTripLifecycle() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -316,7 +316,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflinePublicTreeCreation() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -439,7 +439,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflineRecordActions() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -548,7 +548,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflineGapRemedies() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -627,7 +627,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflineStandalonePerson() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -727,7 +727,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflineTimedBooking() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -843,7 +843,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflineTreeRelationshipAndLinks() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -1125,7 +1125,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflineTripRelatedActions() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -1253,7 +1253,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testColdOfflineGeographicMap() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -1323,7 +1323,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflinePreparedBookingEdit() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -1413,7 +1413,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflineChoicePersonAndProviderFile() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -1497,7 +1497,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testOfflineTripDocumentImport() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -1607,7 +1607,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testColdOfflinePassCardsAndOriginals() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -1679,7 +1679,7 @@ final class CarriedChecks: XCTestCase {
     @MainActor func testAccountBoundaryAndRetainedOfflineDraft() async throws {
         continueAfterFailure = false
         monitorSignInPrompts()
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -1804,7 +1804,7 @@ final class CarriedChecks: XCTestCase {
     }
 
     @MainActor func testDeleteCancellation() async throws {
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         app.launch(); defer { app.terminate() }
@@ -1835,7 +1835,7 @@ final class CarriedChecks: XCTestCase {
     }
     @MainActor func testUnopenedAppsColdStartTripsPeopleAndFullPDFWithoutNetwork() async throws {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedMarkDelay", "0", "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_CARRIED_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if ProcessInfo.processInfo.environment["HM_CARRIED_LARGE"] == "1" { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }
         let browser = ProcessInfo.processInfo.environment["HM_CARRIED_BROWSER"] == "1"

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Sign-in acceptance using invented loopback credentials and the production reveal control."""
 import threading, argparse, hashlib, json, pathlib, plistlib, re, runpy, subprocess
+from app_bundle import app_bundle_id
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = "EFCF49F6-4A74-422E-B934-E97F234238B9"
 def main():
@@ -59,10 +60,11 @@ def main():
         target = list(helpers["xctestrun_targets"](config))[0]
         target.setdefault("TestingEnvironmentVariables", {})["HM_ADMIN_PORT"] = origin.rsplit(":", 1)[1]
         target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+        bundle_id = app_bundle_id(target["UITargetAppPath"])
         path = out / "sign-in.xctestrun"
         path.write_bytes(plistlib.dumps(config))
-        for command in [["uninstall", device, "com.arzumani.hmobile"], ["install", device, target["UITargetAppPath"]],
-                        ["privacy", device, "revoke", "photos", "com.arzumani.hmobile"]]:
+        for command in [["uninstall", device, bundle_id], ["install", device, target["UITargetAppPath"]],
+                        ["privacy", device, "revoke", "photos", bundle_id]]:
             subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
         with (out / "test.log").open("w") as log:
             result = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(path),

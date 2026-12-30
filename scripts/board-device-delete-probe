@@ -9,9 +9,9 @@ import re
 import runpy
 import subprocess
 from urllib.parse import parse_qs, urlsplit
+from app_bundle import app_bundle_id
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-APP = 'com.arzumani.hmobile'
 
 
 def run(*args):
@@ -38,6 +38,7 @@ def main():
     config = helper['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()), products)
     target = list(helper['xctestrun_targets'](config))[0]
     app = products / 'Debug-iphonesimulator/HMobile.app'
+    bundle_id = app_bundle_id(app)
     runner = products / 'Debug-iphonesimulator/HMobilePinchUITests-Runner.app'
     target['UITargetAppPath'] = str(app)
     runner_id = plistlib.loads((runner / 'Info.plist').read_bytes())['CFBundleIdentifier']
@@ -220,7 +221,7 @@ def main():
         run('xcrun', 'simctl', 'bootstatus', device, '-b')
         for path in (app, runner):
             run('xcrun', 'simctl', 'install', device, str(path))
-        for bundle in (APP, runner_id):
+        for bundle in (bundle_id, runner_id):
             run('xcrun', 'simctl', 'privacy', device, 'grant', 'photos', bundle)
         photos = (('Correction',) if args.correction else ('Eligible', 'Favorite', 'Recent', 'Binned') if args.cleanup else
                   ('Keep', 'Detail', 'One', 'Two', 'Pending') if args.gallery else ('Keep', 'Delete', 'Unknown') if args.phone else ('Keep', 'Delete'))

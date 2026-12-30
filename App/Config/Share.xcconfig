@@ -14,7 +14,7 @@ INFOPLIST_FILE = Config/Share-Info.plist
 INFOPLIST_KEY_CFBundleDisplayName = HMC
 MARKETING_VERSION = 0.0.0
 CURRENT_PROJECT_VERSION = 0
-HM_BUNDLE_ID = com.arzumani.hmobile
+#include "BundleID.xcconfig"
 
 #include? "Local.xcconfig"
 

@@ -4,8 +4,8 @@ Needs a HMobilePinch build-for-testing --runner. Creates its own disposable iPho
 never signs into production or touches another simulator's media. Evidence stays in --output.
 """
 import argparse, hashlib, json, pathlib, plistlib, re, runpy, shutil, sqlite3, subprocess, time
+from app_bundle import app_bundle_id
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-APP_ID = 'com.arzumani.hmobile'
 HELPER_ID = 'com.novak.invented-media'
 def command(args, **kwargs):
     return subprocess.check_output(args, text=True, **kwargs).strip()
@@ -27,9 +27,9 @@ def main():
     def sim(*args): return command(['xcrun','simctl',*args])
     def container(bundle, kind='data'): return pathlib.Path(sim('get_app_container',device,bundle,kind))
     def install():
-        subprocess.run(['xcrun','simctl','uninstall',device,APP_ID],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-        sim('install',device,str(app)); sim('privacy',device,'grant','photos',APP_ID)
-        group = container(APP_ID,'group.' + APP_ID)
+        subprocess.run(['xcrun','simctl','uninstall',device,bundle_id],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        sim('install',device,str(app)); sim('privacy',device,'grant','photos',bundle_id)
+        group = container(bundle_id,'group.' + bundle_id)
         known = list(group.glob('Uploads/**/sources.json')) + list(group.glob('Uploads/**/ledger.json'))
         assert not known, 'Reinstall retained a local ledger; no empty-ledger acceptance'
         return group
@@ -38,7 +38,7 @@ def main():
         assert len(journals) <= 1, 'Expected one account ledger'
         return set(json.loads(journals[0].read_text()).get('freed', [])) if journals else set()
     def launch(sync=True):
-        return sim('launch',device,APP_ID,'-hmPinchProbe','-hmcOrigin',origin,'-hmSignIn','alice:alice-pass','-hmPhotoAlbums','("' + album + '")')
+        return sim('launch',device,bundle_id,'-hmPinchProbe','-hmcOrigin',origin,'-hmSignIn','alice:alice-pass','-hmPhotoAlbums','("' + album + '")')
     def seed(action, count):
         print('PhotoKit phase: ' + action, flush=True)
         destination = container(HELPER_ID) / 'Documents/manifest.json'
@@ -113,6 +113,7 @@ def main():
         album = (container(HELPER_ID)/'Documents/album.txt').read_text()
         assert (container(HELPER_ID)/'Documents/album-count.txt').read_text() == '13', 'Invented album must contain every seeded asset'
         products = args.runner.resolve()/'Build/Products'; app = products/'Debug-iphonesimulator/HMobile.app'
+        bundle_id = app_bundle_id(app)
         report['appSHA256'] = hashlib.sha256((app/'HMobile.debug.dylib').read_bytes()).hexdigest()
         with fixture['start'](ROOT,out,'three',configure=configure) as (origin,_):
             group = install(); launch()
@@ -120,24 +121,24 @@ def main():
             wait(lambda: len(received)==13 and all(r['results']==['delivered'] for r in received),'initial 13 ingests')
             expected = {r['sha256'] for a in initial for r in a['parts']}
             assert {r['sha256'] for r in received} == expected
-            sim('terminate',device,APP_ID)
+            sim('terminate',device,bundle_id)
             group = install(); launch()
             wait(lambda: list(group.glob('Uploads/**/sources.json')), 'restored sources')
             time.sleep(5); assert len(received)==13 and not claims
             report['reinstall'] = {'initialIngests':13,'repeatedIngests':0,'emptyLedgerBeforeLaunch':True}
-            sim('terminate',device,APP_ID)
+            sim('terminate',device,bundle_id)
             for r in state['mock'].HMC_RECEIPTS: r['source'] = None
             group = install(); launch()
             wait(lambda: sum(len(c['answer'].get('claimed',[])) for c in claims)==13,'hash claims')
             time.sleep(5); assert len(received)==13
             report['legacyClaims'] = {'claimed':13,'repeatedIngests':0}
-            sim('terminate',device,APP_ID)
+            sim('terminate',device,bundle_id)
             extended = seed('extend',14)
             launch()
             wait(lambda: len(received)==16,'Live pair and edit upload')
             required = {r['sha256'] for a in extended for r in a['parts']}
             assert {r['sha256'] for r in received} == required, 'All original/rendered/motion bytes must match PhotoKit exports'
-            sim('terminate',device,APP_ID)
+            sim('terminate',device,bundle_id)
             config = plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes())
             helpers = runpy.run_path(str(ROOT/'scripts/pinch-probe')); config = helpers['expand_testroot'](config,products)
             target = list(helpers['xctestrun_targets'](config))[0]
@@ -151,7 +152,7 @@ def main():
             report['testExitCode'] = result.returncode
             report['cases'] = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.MediaCleanupChecks (\w+)\]' (passed|failed)", (out/'test.log').read_text()))
             assert report['cases'] == {'testContentFiltersCompletePartsAndDeletion':'passed'}, 'Expected native check must execute and pass'
-            installed = container(APP_ID,'app')
+            installed = container(bundle_id,'app')
             report['installedSHA256'] = hashlib.sha256((installed/'HMobile.debug.dylib').read_bytes()).hexdigest()
             assert report['installedSHA256'] == report['appSHA256']
             assert result.returncode == 0

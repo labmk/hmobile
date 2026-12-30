@@ -5,7 +5,7 @@ final class MemeChecks: XCTestCase {
     private var large: Bool { ProcessInfo.processInfo.environment["HM_MEME_LARGE"] == "1" }
     @MainActor private func open() -> XCUIApplication {
         continueAfterFailure = false
-        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        let app = XCUIApplication()
         app.launchArguments = ["-hmPinchProbe", "-hmPinchGalleryKey", ProcessInfo.processInfo.environment["HM_MEME_CARRIED"] == "1" ? "grid.demo.meme" : "grid.hmeme.meme",
             "-hmcOrigin", "http://127.0.0.1:" + ProcessInfo.processInfo.environment["HM_PHOTO_PORT"]!, "-hmSignIn", "alice:alice-pass"]
         if large { app.launchArguments += ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXXXL"] }

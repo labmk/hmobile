@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The account menu's Style against mock-hmc with invented drawings (hmobile#470)."""
 import argparse, pathlib, plistlib, runpy, subprocess, sys
+from app_bundle import app_bundle_id
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -37,9 +38,10 @@ with start(ROOT, out, "three", configure=configure) as (origin, _):
     target = list(helpers["xctestrun_targets"](config))[0]
     target.setdefault("TestingEnvironmentVariables", {})["HM_STYLE_PORT"] = origin.rsplit(":", 1)[1]  # xcodebuild turns "http://" into "http:/"
     target["UITargetAppPath"] = str(products / "Debug-iphonesimulator/HMobile.app")
+    bundle_id = app_bundle_id(target["UITargetAppPath"])
     run = out / "style.xctestrun"; run.write_bytes(plistlib.dumps(config))
-    for command in [["uninstall", args.device, "com.arzumani.hmobile"], ["install", args.device, target["UITargetAppPath"]],
-                    ["privacy", args.device, "revoke", "photos", "com.arzumani.hmobile"]]:
+    for command in [["uninstall", args.device, bundle_id], ["install", args.device, target["UITargetAppPath"]],
+                    ["privacy", args.device, "revoke", "photos", bundle_id]]:
         subprocess.run(["xcrun", "simctl"] + command, stdout=subprocess.DEVNULL, check=command[0] != "uninstall")
     with (out / "test.log").open("w") as log:
         code = subprocess.run(["xcodebuild", "test-without-building", "-xctestrun", str(run), "-destination", "id=" + args.device,

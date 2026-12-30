@@ -5,7 +5,7 @@ import Testing
 /// Runs hmkit's `tools/mock-hmc` (the reference behaviour of spec §4) on a free local port.
 ///
 /// The kit comes from `HMKIT_DIR`, which `scripts/test` sets to an extract of the pinned hmkit
-/// commit (contract/1.14/PIN). Unset, it falls back to a sibling `../hmkit` checkout. Missing is a
+/// commit (contract/<version>/PIN). Unset, it falls back to a sibling `../hmkit` checkout. Missing is a
 /// failure, never a skip: a suite that silently skips its server tests reports a pass it never ran.
 final class MockHMC: @unchecked Sendable {
     let origin: URL
@@ -16,7 +16,7 @@ final class MockHMC: @unchecked Sendable {
             ?? Repo.root.deletingLastPathComponent().appendingPathComponent("hmkit")
         let script = kit.appendingPathComponent("tools/mock-hmc")
         guard FileManager.default.fileExists(atPath: script.path) else {
-            throw Missing(what: "mock-hmc not found at \(script.path): run scripts/test, or set HMKIT_DIR")
+            throw Missing(what: "mock-hmc not found at \(script.path). Clone https://github.com/labmk/hmkit.git beside HMobile and run scripts/test, or set HMKIT to that checkout when running scripts/test.")
         }
         let port = try Self.freePort()
         origin = URL(string: "http://127.0.0.1:\(port)")!

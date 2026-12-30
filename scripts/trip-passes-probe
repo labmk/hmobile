@@ -4,6 +4,7 @@ import argparse,copy,hashlib,json,os,pathlib,plistlib,re,runpy,subprocess,thread
 from PIL import Image
 import zxingcpp
 from urllib.parse import urlsplit,parse_qs
+from app_bundle import app_bundle_id
 ROOT=pathlib.Path(__file__).resolve().parents[1]
 DEVICE=os.environ.get('HM_PROBE_DEVICE','EFCF49F6-4A74-422E-B934-E97F234238B9')
 CHECKS={'testCarouselOriginalAndBack','testBarcodeRetry','testLargestCard','testMissingCardRetry','testWarmPagingAndReopen'}
@@ -94,9 +95,11 @@ def main():
  helpers=runpy.run_path(str(ROOT/'scripts/pinch-probe'));start=runpy.run_path(str(ROOT/'scripts/pinch-fixture.py'))['start'];revision=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip()
  with start(ROOT,out,'three',configure=configure) as (origin,_):
   products=args.runner.resolve()/'Build/Products';config=plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes());config=helpers['expand_testroot'](config,products);target=list(helpers['xctestrun_targets'](config))[0];target.setdefault('TestingEnvironmentVariables',{})['HM_PASS_PORT']=origin.rsplit(':',1)[1];app_path=args.app.resolve() if args.app else products/'Debug-iphonesimulator/HMobile.app';target['UITargetAppPath']=str(app_path);target['DependentProductPaths']=[str(app_path) if pathlib.Path(p).resolve()==(products/'Debug-iphonesimulator/HMobile.app').resolve() else p for p in target.get('DependentProductPaths',[])];run=out/'passes.xctestrun';run.write_bytes(plistlib.dumps(config))
+  bundle_id = app_bundle_id(app_path)
+  target["UITargetAppBundleIdentifier"] = bundle_id
   appearance=subprocess.check_output(['xcrun','simctl','ui',DEVICE,'appearance'],text=True).strip();subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',args.appearance],check=True)
   try:
-   for command in [['uninstall',DEVICE,'com.arzumani.hmobile'],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos','com.arzumani.hmobile']]:subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,check=command[0]!='uninstall')
+   for command in [['uninstall',DEVICE,bundle_id],['install',DEVICE,target['UITargetAppPath']],['privacy',DEVICE,'revoke','photos',bundle_id]]:subprocess.run(['xcrun','simctl']+command,stdout=subprocess.DEVNULL,check=command[0]!='uninstall')
    with (out/'test.log').open('w') as log:result=subprocess.run(['xcodebuild','test-without-building','-xctestrun',str(run),'-destination','platform=iOS Simulator,id='+DEVICE,'-parallel-testing-enabled','NO','-collect-test-diagnostics','never','-only-testing:HMobilePinchUITests/TripPassChecks'+('/'+args.only if args.only else ''),'-resultBundlePath',str(out/'passes.xcresult')],stdout=log,stderr=subprocess.STDOUT)
   finally:
    if appearance in ['light','dark']:subprocess.run(['xcrun','simctl','ui',DEVICE,'appearance',appearance],check=True)
@@ -118,7 +121,7 @@ def main():
  warm_reads=[r for r in reads if r['user']=='slow']
  report['warmAssertions']={'noBlockedReads':not blocked,'boundedSymbolConcurrency':peak<=3,'noWarmDetailReads':not any(r['path'].startswith('/demo/api/hm/passes/') for r in warm_reads),'scopedPagination':len([r for r in warm_reads if r['path']=='/demo/api/hm/passes'])==2 if warm_reads else True,'noOriginalPrefetch':not any(r['path'].startswith('/demo/files/') and not r['path'].endswith('/barcode.png') and not r['frozen'] for r in warm_reads)}
  report['blocked']=blocked;report['peakSymbolConcurrency']=peak
- installed=pathlib.Path(subprocess.check_output(['xcrun','simctl','get_app_container',DEVICE,'com.arzumani.hmobile','app'],text=True).strip())
+ installed=pathlib.Path(subprocess.check_output(['xcrun','simctl','get_app_container',DEVICE,bundle_id,'app'],text=True).strip())
  report['installedAppSHA256']=hashlib.sha256((installed/'HMobile.debug.dylib').read_bytes()).hexdigest()
  report['installedBinaryMatches']=report['installedAppSHA256']==report['appSHA256']
  report['scans']=scans

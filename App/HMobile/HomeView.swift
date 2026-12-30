@@ -79,7 +79,7 @@ struct HomeView: View {
     /// The bottom bar is opt-in: the HMC mark top left is the way home.
     @AppStorage(AppBar.setting) private var showAppBar = false
 
-    private static let launchLog = OSSignposter(subsystem: "com.arzumani.hmobile", category: "Startup")
+    private static let launchLog = OSSignposter(subsystem: Shared.appBundle, category: "Startup")
 
     static let settingsRoute = "hm:settings"
 

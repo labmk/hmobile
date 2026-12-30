@@ -2,15 +2,17 @@
 """Home's first frame has its icons: a second start draws them although HMC answers for none of them."""
 import argparse, json, os, pathlib, runpy, subprocess, threading, time
 from urllib.parse import urlsplit
+from app_bundle import app_bundle_id
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 DEVICE = os.environ.get('HM_PROBE_DEVICE', 'EFCF49F6-4A74-422E-B934-E97F234238B9')
-APP = 'com.arzumani.hmobile'
 COLORS = ['c0392b', '2980b9', '27ae60', '8e44ad', 'd35400', '16a085', '2c3e50', 'f39c12', '7f8c8d']
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--runner', type=pathlib.Path, required=True); p.add_argument('--output', type=pathlib.Path, required=True)
     args = p.parse_args(); out = args.output.resolve(); out.mkdir()
+    app = args.runner.resolve() / "Build/Products/Debug-iphonesimulator/HMobile.app"
+    bundle_id = app_bundle_id(app)
     # held: icons wait until the end. changed: the first icon is drawn in another colour at the same address.
     state = {'held': False, 'changed': False, 'asked': 0}; release = threading.Event()
     def configure(mock):
@@ -52,9 +54,9 @@ def main():
         return False
     start = runpy.run_path(str(ROOT / 'scripts/pinch-fixture.py'))['start']; cases = {}
     with start(ROOT, out, 'three', configure=configure) as (origin, _):
-        sim('uninstall', DEVICE, APP, check=False)
-        sim('install', DEVICE, str(args.runner.resolve() / 'Build/Products/Debug-iphonesimulator/HMobile.app')); sim('privacy', DEVICE, 'revoke', 'photos', APP)
-        run = ['launch', '--terminate-running-process', DEVICE, APP, '-hmPinchProbe', '-hmcOrigin', origin, '-hmSignIn', 'alice:alice-pass']
+        sim('uninstall', DEVICE, bundle_id, check=False)
+        sim('install', DEVICE, str(app)); sim('privacy', DEVICE, 'revoke', 'photos', bundle_id)
+        run = ['launch', '--terminate-running-process', DEVICE, bundle_id, '-hmPinchProbe', '-hmcOrigin', origin, '-hmSignIn', 'alice:alice-pass']
         try:
             sim(*run); cases['firstStart'] = until('first', set(COLORS), 30)
             state['held'] = True; before = state['asked']
@@ -63,7 +65,7 @@ def main():
             state.update(held=False, changed=True); release.set()
             sim(*run); cases['changedIcon'] = until('changed', set(COLORS[1:]), 20)
         finally:
-            release.set(); sim('terminate', DEVICE, APP, check=False)
+            release.set(); sim('terminate', DEVICE, bundle_id, check=False)
     git = lambda *a: subprocess.check_output(['git', *a], cwd=ROOT, text=True).strip()
     report = dict(revision=git('rev-parse', 'HEAD'), dirty=bool(git('status', '--porcelain')), cases=cases)
     report['passed'] = not report['dirty'] and len(cases) == 4 and all(cases.values())
