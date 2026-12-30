@@ -8,22 +8,21 @@ struct SignInView: View {
     @State private var passphrase = ""
     @State private var busy = false
     @State private var error: String?
-    @State private var supported = false
+    @State private var passkeyServer: URL?
     @State private var browser = BrowserSignIn()
     @State private var webTask: Task<Void, Never>?
-
+    private var serverURL: URL? { ServerAddress.url(origin) }
+    private var canSignIn: Bool { !busy && serverURL != nil && !user.isEmpty && !passphrase.isEmpty }
 
     var body: some View {
         NavigationStack {
             Form {
                 Section {
-                    TextField("Username", text: $user).disabled(busy)
-                        .textContentType(.username)
+                    TextField("HMC address", text: $origin).disabled(busy)
+                        .keyboardType(.URL)
+                        .textContentType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    MomentaryPassphraseField(text: $passphrase, submit: submit)
-                        .frame(minHeight: 44)
-                        .disabled(busy)
                 } header: {
                     // HMC's mark and wordmark, as on its own sign-in page.
                     HStack(spacing: 12) {
@@ -32,16 +31,17 @@ struct SignInView: View {
                     }
                     .textCase(nil)
                     .padding(.bottom, 12)
+                } footer: {
+                    Text("Enter the HMC address you use in your browser. The app uses HTTPS by default.")
                 }
                 Section {
-                    TextField("HMC address", text: $origin).disabled(busy)
-                        .keyboardType(.URL)
+                    TextField("Username", text: $user).disabled(busy)
+                        .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                } header: {
-                    Text("Server")
-                } footer: {
-                    Text("HTTPS is used when no address prefix is entered.")
+                    MomentaryPassphraseField(text: $passphrase, submit: submit)
+                        .frame(minHeight: 44)
+                        .disabled(busy)
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(.red) }
@@ -55,8 +55,8 @@ struct SignInView: View {
                         }
                         .frame(minHeight: 44)
                     }
-                    .disabled(busy || user.isEmpty || passphrase.isEmpty)
-                    if supported {
+                    .disabled(!canSignIn)
+                    if let passkeyServer, passkeyServer == serverURL {
                         Button("Sign in with a passkey", systemImage: "person.badge.key") { signInWithBrowser() }
                             .frame(minHeight: 44).disabled(busy)
                             .accessibilityIdentifier("hm.signin.passkey")
@@ -70,14 +70,15 @@ struct SignInView: View {
             .background(Theme.bg)
         }
         .tint(Theme.accentText)
-        .onAppear { if origin.isEmpty { origin = session.origin.absoluteString } }
-        .task(id: origin) {
-            supported = false
-            guard let url = ServerAddress.url(origin) else { return }
+        .onAppear { if origin.isEmpty { origin = session.server?.origin.absoluteString ?? "" } }
+        .task(id: serverURL) { [url = serverURL] in
+            passkeyServer = nil
+            guard let url else { return }
             do {
+                try await Task.sleep(for: .milliseconds(350))
                 let capability = try await HMCClient(origin: url, store: MemoryCredentialStore()).appSignInSupport()
                 guard !Task.isCancelled else { return }
-                supported = capability.available && (try? WebSignIn(origin: url)) != nil
+                if capability.available, (try? WebSignIn(origin: url)) != nil { passkeyServer = url }
             } catch { /* Older or unreachable HMC still permits passphrase sign-in. */ }
         }
         .workIndicator(busy, translated("Signing in"))
@@ -85,7 +86,7 @@ struct SignInView: View {
     }
 
     private func signInWithBrowser() {
-        guard !busy, supported, let url = ServerAddress.url(origin) else { return }
+        guard !busy, let url = passkeyServer, url == serverURL else { return }
         busy = true; error = nil; passphrase = ""
         webTask = Task { @MainActor in
             defer { busy = false; webTask = nil }
@@ -100,7 +101,7 @@ struct SignInView: View {
     }
 
     private func submit() {
-        guard !busy, !user.isEmpty, !passphrase.isEmpty else { return }
+        guard canSignIn else { return }
         busy = true
         error = nil
         Task {

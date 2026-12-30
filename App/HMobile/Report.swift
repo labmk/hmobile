@@ -70,24 +70,25 @@ struct Report: Transferable, Sendable {
     }
 
     @MainActor private func sessionLines() async -> [String] {
-        var lines = ["origin \(session.origin.absoluteString), state \(session.state), last user \(Shared.lastUser ?? "-")",
-                     "refresh token stored \(await session.client.isSignedIn)"]
+        guard let client = session.server else { return ["server address not set"] }
+        var lines = ["origin \(client.origin.absoluteString), state \(session.state), last user \(Shared.lastUser ?? "-")",
+                     "refresh token stored \(await client.isSignedIn)"]
         let t0 = Date()
         do {
-            let me = try await session.client.me()
+            let me = try await client.me()
             lines.append("me \(me.sub), access token expires in \(me.exp - Int(Date().timeIntervalSince1970))s "
                          + "(\(String(format: "%.2fs", Date().timeIntervalSince(t0))))")
         } catch { lines.append("me failed: \(error)") }
         let t1 = Date()
         do {
-            let h = try await session.client.home()
+            let h = try await client.home()
             lines.append("home in \(String(format: "%.2fs", Date().timeIntervalSince(t1))): \(h.apps.count) apps, \(h.links.count) links, "
                          + "me \(h.me.map { "\($0.handle) admin \($0.isAdmin)" } ?? "-"), "
                          + "upload \(h.upload.map { "max \($0.maxBytes) hmc \($0.hmcMaxBytes ?? -1) edge \($0.viaEdge ?? false)" } ?? "-")")
             for a in h.apps { lines.append("  app \(a.app) \(a.version) \(a.basePath) health \(a.health ?? "-")") }
         } catch { lines.append("home failed: \(error)") }
         let t2 = Date()
-        var req = URLRequest(url: session.origin.appendingPathComponent("_hmc/healthz"))
+        var req = URLRequest(url: client.origin.appendingPathComponent("_hmc/healthz"))
         req.timeoutInterval = 10
         if let (d, r) = try? await URLSession.shared.data(for: req), let h = r as? HTTPURLResponse {
             let cf = h.value(forHTTPHeaderField: "CF-Ray").map { " cf-ray \($0)" } ?? " no CF-Ray (not via Cloudflare)"

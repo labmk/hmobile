@@ -3,6 +3,42 @@ import SwiftUI
 import UIKit
 
 final class SignInChecks: XCTestCase {
+    @MainActor func testAddressRequiredOnFirstSignIn() throws {
+        continueAfterFailure = false
+        let port = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_ADMIN_PORT"])
+        let origin = "http://127.0.0.1:" + port
+        let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
+        app.launchArguments = ["-AppleLanguages", "(en)"]
+        app.launch()
+        defer { app.terminate() }
+
+        let address = app.textFields["HMC address"]
+        XCTAssertTrue(address.waitForExistence(timeout: 15))
+        XCTAssertEqual(address.value as? String, address.placeholderValue)
+        XCTAssertTrue(app.staticTexts["Enter the HMC address you use in your browser. The app uses HTTPS by default."].exists)
+        XCTAssertFalse(app.buttons["hm.signin.passkey"].exists)
+
+        let username = app.textFields["Username"]
+        username.tap()
+        username.typeText("alice")
+        let passphrase = app.secureTextFields["sign-in-passphrase"]
+        passphrase.tap()
+        passphrase.typeText("alice-pass")
+        let signIn = app.buttons["Sign in"]
+        XCTAssertFalse(signIn.isEnabled)
+
+        address.tap()
+        address.typeText(origin)
+        XCTAssertTrue(signIn.isEnabled)
+        signIn.tap()
+        let uploadsOff = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Uploads' AND label CONTAINS 'off'")).firstMatch
+        XCTAssertTrue(uploadsOff.waitForExistence(timeout: 20))
+
+        app.terminate()
+        app.launch()
+        XCTAssertTrue(uploadsOff.waitForExistence(timeout: 20))
+    }
+
     @MainActor func testCacheIsolation() {
         continueAfterFailure = false
         let app = XCUIApplication(bundleIdentifier: "com.arzumani.hmobile")
@@ -51,8 +87,9 @@ final class SignInChecks: XCTestCase {
         let password = app.secureTextFields["sign-in-passphrase"]
         XCTAssertTrue(password.exists); password.tap(); password.typeText("wrong")
         let reveal = app.buttons["sign-in-reveal"]
-        XCTAssertGreaterThanOrEqual(reveal.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(reveal.frame.height, 44)
+        // XCTest reports accessibility coordinates as floating-point values.
+        XCTAssertGreaterThanOrEqual(reveal.frame.width, 44 - 0.001)
+        XCTAssertGreaterThanOrEqual(reveal.frame.height, 44 - 0.001)
         reveal.press(forDuration: 1)
         XCTAssertTrue(password.exists)
         XCTAssertNotEqual(password.value as? String, "wrong")

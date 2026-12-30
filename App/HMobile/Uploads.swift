@@ -120,8 +120,9 @@ final class Uploads {
     /// iOS relaunched the app for upload answers, maybe before any scene: open the queue from the
     /// stored session so the answers reach the ledger.
     func wake(_ session: Session) async {
-        guard queue == nil, await session.client.isSignedIn, let user = Session.lastUser else { return }
-        await attach(session.client, origin: session.origin, user: user)
+        guard queue == nil, let client = session.server, await client.isSignedIn,
+              session.server === client, let user = Session.lastUser else { return }
+        await attach(client, origin: client.origin, user: user)
     }
 
     private func attach(_ client: HMCClient, origin: URL, user: String) async {
@@ -608,7 +609,8 @@ final class Uploads {
             Task {
                 await self.uploads.networkChanged()
                 // On screen, ask HMC at once what this path allows.
-                if UIApplication.shared.applicationState == .active, let h = try? await self.session.client.home() {
+                if UIApplication.shared.applicationState == .active, let client = self.session.server,
+                   await client.isSignedIn, let h = try? await client.home(), self.session.server === client {
                     await self.uploads.setLimit(h.upload)
                 }
             }

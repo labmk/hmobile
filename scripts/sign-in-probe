@@ -74,9 +74,11 @@ def main():
             "dirty": bool(subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT).strip()),
             "appSHA256": hashlib.sha256((products / "Debug-iphonesimulator/HMobile.app/HMobile.debug.dylib").read_bytes()).hexdigest(),
             "cacheReads": reads, "cases": dict(cases), "adminWrites": writes, "testExitCode": result.returncode}
-        report["passed"] = (not report["dirty"] and result.returncode == 0 and len(cases) == 3
+        expected = {"testAddressRequiredOnFirstSignIn", "testCacheIsolation",
+                    "testMomentaryMaskTransitions", "testNativeSignInAndRevealRelease"}
+        report["passed"] = (not report["dirty"] and result.returncode == 0 and len(cases) == len(expected)
             and reads == [("alice", "/demo/warm.png")] + [(user, "/demo/" + name + ".png") for user, name in [("alice","warm"), ("alice","delayed"), ("bob","delayed"), ("bob","warm")]] * 3
-            and set(report["cases"]) == {"testCacheIsolation", "testMomentaryMaskTransitions", "testNativeSignInAndRevealRelease"}
+            and set(report["cases"]) == expected
             and all(v == "passed" for v in report["cases"].values()) and not writes)
         (out / "report.json").write_text(json.dumps(report, indent=2) + "\n")
         print(json.dumps(report)); return 0 if report["passed"] else 1
