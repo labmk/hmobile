@@ -10,18 +10,19 @@ import os
 final class Session {
     enum State: Equatable { case starting, signedOut, signedIn(String) }
 
-    /// The public demo HMC: App Review and a newcomer land there. A household types its own
-    /// address once; the origin signed in to is stored (Shared.originKey) and wins from then on.
-    static let defaultOrigin = URL(string: "https://hmc-demo.example.com")!
-
     private(set) var state: State = .starting
 
     /// Who signed in last, readable before `me` answers (a background relaunch).
     static var lastUser: String? { Shared.lastUser }
-    private(set) var origin: URL
+    private(set) var server: HMCClient?
+    // Signed-in views have a server. Startup and background entry points use the optional one.
+    var client: HMCClient {
+        guard let server else { preconditionFailure("An HMC address is required") }
+        return server
+    }
+    var origin: URL { client.origin }
     private var readIsForeground = true
     private(set) var recoveryID = UUID()
-    private(set) var client: HMCClient
     let badges = BadgeModel()
     let scans = ScanActions()
     let push = PushModel()
@@ -66,14 +67,13 @@ final class Session {
         let args = ProcessInfo.processInfo.arguments
         if args.contains("-hmPinchProbe"), let i = args.firstIndex(of: "-hmcOrigin"), i + 1 < args.count,
            let url = URL(string: args[i + 1]), ["http", "https"].contains(url.scheme ?? ""), url.host() != nil {
-            origin = url
-            client = Self.makeClient(url, scans: scans)
+            server = Self.makeClient(url, scans: scans)
             return
         }
         #endif
-        let o = Shared.origin ?? Self.defaultOrigin
-        origin = o
-        client = Self.makeClient(o, scans: scans)
+        if let origin = Shared.origin {
+            server = Self.makeClient(origin, scans: scans)
+        }
     }
 
     private static func makeClient(_ origin: URL, scans: ScanActions) -> HMCClient {
@@ -93,14 +93,14 @@ final class Session {
 
     func readForeground(_ active: Bool) async {
         readIsForeground = active
-        await client.readRecovery?.setActive(active)
+        await server?.readRecovery?.setActive(active)
     }
     private func retireReads() async {
         WarmCache.retire()
         scans.clear()
         badges.clear()
         await collectionAlbums?.stop(); collectionAlbums = nil
-        await client.readRecovery?.invalidate()
+        await server?.readRecovery?.invalidate()
     }
 
     func acceptBadgeHome(_ home: Home) {
@@ -118,10 +118,10 @@ final class Session {
     func resume() async {
         let interval = Self.launchLog.beginInterval("Restore session")
         defer { Self.launchLog.endInterval("Restore session", interval) }
-        let held = client
-        let signedIn = await held.isSignedIn
-        guard client === held else { return }
-        guard signedIn else { WidgetAccount.clear(); WarmCache.retire(); scans.clear(); state = .signedOut; return }
+        let held = server
+        let signedIn = await held?.isSignedIn == true
+        guard server === held else { return }
+        guard let held, signedIn else { WidgetAccount.clear(); WarmCache.retire(); scans.clear(); state = .signedOut; return }
         if let account = Shared.defaults.string(forKey: identityKey) {
             await activate(account, verified: false)
         }
@@ -131,7 +131,7 @@ final class Session {
             if let previous = carried?.account, previous != user {
                 // Invalidate the authentication object held by old app clients, too.
                 await retireReads()
-                client = Self.makeClient(origin, scans: scans)
+                server = Self.makeClient(held.origin, scans: scans)
                 await client.readRecovery?.setActive(readIsForeground)
                 recoveryID = UUID()
             }
@@ -157,11 +157,11 @@ final class Session {
         }
         await retireReads()
         await carried?.lock(); carried = nil
-        origin = url
-        client = Self.makeClient(url, scans: scans)
-        await client.readRecovery?.setActive(readIsForeground)
+        let target = Self.makeClient(url, scans: scans)
+        server = target
+        await target.readRecovery?.setActive(readIsForeground)
         recoveryID = UUID()
-        let s = try await client.login(user: user, passphrase: passphrase)
+        let s = try await target.login(user: user, passphrase: passphrase)
         Shared.defaults.set(url.absoluteString, forKey: Shared.originKey)
         Shared.defaults.set(s.user, forKey: Shared.userKey)
         await activate(s.user, verified: true)
@@ -172,8 +172,8 @@ final class Session {
         let signed = try await target.finishWebSignIn(attempt, callback: callback)
         await retireReads()
         await carried?.lock(); carried = nil
-        origin = attempt.origin; client = target
-        await client.readRecovery?.setActive(readIsForeground)
+        server = target
+        await target.readRecovery?.setActive(readIsForeground)
         recoveryID = UUID()
         Shared.defaults.set(origin.absoluteString, forKey: Shared.originKey)
         Shared.defaults.set(signed.user, forKey: Shared.userKey)
@@ -204,7 +204,7 @@ final class Session {
         badges.clear()
         let albums = collectionAlbums; albums?.cancel(); collectionAlbums = nil
         let held = carried; carried = nil
-        let recovery = client.readRecovery
+        let recovery = server?.readRecovery
         Task { await albums?.stop(); await recovery?.invalidate(); await held?.lock() }
         WebPool.clear()
         state = .signedOut

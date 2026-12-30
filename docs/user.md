@@ -2,11 +2,12 @@
 
 ## Connect to your server
 
-1. Open **HMC** and enter the server address you use in your browser. The app assumes HTTPS.
+1. On first launch, enter the server address you use in your browser in **HMC address**. The app assumes HTTPS.
 2. Enter your **Username** and passphrase. Hold the reveal button to check what you typed.
 3. Tap **Sign in**. **Home** shows a tile for each app you can open.
 
 - Plain `http://` works only if you type it, and only for addresses on your own network.
+- The app remembers your address after you sign in.
 - If the server offers passkeys, a passkey button appears beside the passphrase. It opens the system browser.
   Cancel returns to the passphrase form. A server error never removes the passphrase route.
 - Before the first sign in the app uses the phone's language. After it, the app follows the language of

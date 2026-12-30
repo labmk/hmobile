@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.73.2
+
+- First sign-in asks for your household's HMC address.
+
 ## 1.73.1
 
 - Build the iOS client, enter a server address and check what remains available offline.

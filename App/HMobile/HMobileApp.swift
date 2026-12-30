@@ -12,7 +12,7 @@ struct HMobileApp: App {
             #if DEBUG && targetEnvironment(simulator)
             if let stage = UserDefaults.standard.string(forKey: "hmCacheProbe"),
                ProcessInfo.processInfo.arguments.contains("-hmPinchProbe"),
-               delegate.session.origin.host() == "127.0.0.1" {
+               delegate.session.server?.origin.host() == "127.0.0.1" {
                 WarmCacheProbe(session: delegate.session, stage: stage)
             } else { root }
             #else
@@ -113,7 +113,7 @@ struct RootView: View {
         .environment(\.calendar, EuropeanFormat.calendar())
         #if DEBUG
         .safeAreaInset(edge: .bottom) {
-            if ProcessInfo.processInfo.arguments.contains("-hmScanProbe"), session.origin.host() == "127.0.0.1" {
+            if ProcessInfo.processInfo.arguments.contains("-hmScanProbe"), session.server?.origin.host() == "127.0.0.1" {
                 VStack {
                     Text(scans.labels.joined(separator: " | ")).accessibilityIdentifier("scan-shortcut-labels")
                     ForEach(UIApplication.shared.shortcutItems ?? [], id: \.type) { item in
@@ -129,10 +129,11 @@ struct RootView: View {
             // `-hmSignIn user:pass` and `-hmSyncLibrary`: the reinstall check of hmobile#39 against
             // mock-hmc without typing into the simulator's secure field.
             let args = ProcessInfo.processInfo.arguments
-            if !didProbeSignIn, session.state == .signedOut, let i = args.firstIndex(of: "-hmSignIn"), i + 1 < args.count {
+            if !didProbeSignIn, session.state == .signedOut, let origin = session.server?.origin,
+               let i = args.firstIndex(of: "-hmSignIn"), i + 1 < args.count {
                 didProbeSignIn = true
                 let up = args[i + 1].split(separator: ":", maxSplits: 1).map(String.init)
-                if up.count == 2 { try? await session.signIn(origin: session.origin.absoluteString, user: up[0], passphrase: up[1]) }
+                if up.count == 2 { try? await session.signIn(origin: origin.absoluteString, user: up[0], passphrase: up[1]) }
                 return
             }
             #endif

@@ -7,8 +7,7 @@ and family trees offline. Supported edits sync when you reconnect. Large origina
 services may require a connection.
 
 **Available as source code.** You need a Mac and Xcode to build the app. It is not available
-in Apple’s App Store. Enter your own HMC server address on the sign-in screen. The default
-address in this checkout is a placeholder.
+in Apple’s App Store. On first sign-in, enter the HMC server address you use in your browser.
 
 ## Everyday tasks
 

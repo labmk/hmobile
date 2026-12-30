@@ -7478,6 +7478,23 @@
         }
       }
     },
+    "Enter the HMC address you use in your browser. The app uses HTTPS by default." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "de" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gib die HMC-Adresse ein, die du im Browser verwendest. Die App verwendet standardmäßig HTTPS."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Введите адрес HMC, который вы используете в браузере. По умолчанию приложение использует HTTPS."
+          }
+        }
+      }
+    },
     "Events, regulations and deals go to their app" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -9404,23 +9421,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "HMobile открыт"
-          }
-        }
-      }
-    },
-    "HTTPS is used when no address prefix is entered." : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "de" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ohne Vorsatz in der Adresse wird HTTPS genutzt."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Если префикс адреса не указан, используется HTTPS."
           }
         }
       }
