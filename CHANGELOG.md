@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.73.0
+
+- Native action forms show translated labels, hints and choices where the app supplies them.
+
 ## 1.72.1
 
 - HMFin amounts and chart readouts use the same European separators as Plan.

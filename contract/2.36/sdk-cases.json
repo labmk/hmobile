@@ -585,6 +585,32 @@
       {"op": "views", "args": {"app": "d", "lang": "ru"}, "expect": {"result": {"entities": [{"actions": [{"id": "edit", "input_text": [{"key": "label", "label": "Название", "help": "A short name"}, {"key": "shared", "label": "Shared", "help": null}]}, {}, {}, {}, {}]}, {}, {}, {"actions": [{}, {"id": "edit-sight", "input_text": [{}, {}, {"key": "entry", "label": "Entry", "choices": {"free": "Free", "ticket": "Ticket", "unknown": "unknown"}}]}]}, {}, {}]}}},
       {"op": "views", "args": {"app": "d", "lang": "fr"}, "expect": {"result": {"entities": [{"actions": [{"id": "edit", "input_text": [{"key": "label", "label": "Label", "help": "A short name"}, {"key": "shared", "label": "Shared", "help": null}]}, {}, {}, {}, {}]}, {}, {}, {"actions": [{}, {"id": "edit-sight", "input_text": [{}, {}, {"key": "entry", "label": "Entry", "choices": {"free": "Free", "ticket": "Ticket", "unknown": "unknown"}}]}]}, {}, {}]}}}
     ]},
+    {"id": "views.hmtrip-journey", "spec": "§13", "since": "2.36", "title": "the HMTrip journey fixture displays localized inputs and writes the travel code", "steps": [
+      {"op": "client", "as": "c"},
+      {"op": "login", "args": {"client": "c", "user": "alice", "passphrase": "alice-pass"}},
+      {"op": "app", "args": {"client": "c", "app": "demo"}, "as": "d"},
+      {"op": "views", "args": {"app": "d", "lang": "de"}, "as": "de", "expect": {"result": {"entities": [{}, {}, {"actions": [
+        {"id": "book-transport", "label": "Fahrt hinzufügen", "input_text": [
+          {"key": "mode", "label": "Verkehrsart", "help": "Wählen Sie Ihr Verkehrsmittel", "choices": {"train": "Zug", "flight": "Flug", "bus": "Bus", "ferry": "Fähre", "car": "Auto"}},
+          {"key": "number", "label": "Nummer"}, {"key": "from", "label": "Von"}, {"key": "to", "label": "Nach"},
+          {"key": "starts", "label": "Beginn"}, {"key": "ends", "label": "Ende"}, {"key": "coach", "label": "Wagen"},
+          {"key": "confirmation", "label": "Buchungsnummer"}, {"key": "luggage", "label": "Gepäck"},
+          {"key": "price", "label": "Preis"}, {"key": "remark", "label": "Bemerkung"}
+        ]}
+      ]}, {}, {}, {}]}}},
+      {"op": "views", "args": {"app": "d", "lang": "fr"}, "expect": {"result": {"entities": [{}, {}, {"actions": [
+        {"id": "book-transport", "label": "Add a journey", "input_text": [
+          {"key": "mode", "label": "Mode", "help": "Choose how you travel", "choices": {"train": "Train", "flight": "Flight", "bus": "Bus", "ferry": "Ferry", "car": "Car"}},
+          {"key": "number", "label": "Number"}, {"key": "from", "label": "From"}, {"key": "to", "label": "To"},
+          {"key": "starts", "label": "Starts"}, {"key": "ends", "label": "Ends"}, {"key": "coach", "label": "Coach"},
+          {"key": "confirmation", "label": "Confirmation"}, {"key": "luggage", "label": "Luggage"},
+          {"key": "price", "label": "Price"}, {"key": "remark", "label": "Remark"}
+        ]}
+      ]}, {}, {}, {}]}}},
+      {"op": "act", "args": {"app": "d", "views": "de", "kind": "trip", "action": "book-transport", "id": "t1", "form": {"mode": "train", "number": "FICT 24", "from": "Elm Quay", "to": "Juniper Bay"}}, "expect": {"result": {"id": "t1", "journey_mode": "train"}}},
+      {"op": "act", "args": {"app": "d", "views": "de", "kind": "trip", "action": "book-transport", "id": "t1", "form": {"mode": "Flug"}}, "expect": {"error": "http", "status": 400}},
+      {"op": "detail", "args": {"app": "d", "views": "de", "kind": "trip", "id": "t1"}, "expect": {"result": {"id": "t1", "journey_mode": "train"}}}
+    ]},
     {"id": "views.stranger-refused", "spec": "§13", "since": "1.13", "title": "the views refuse a request without a person's token", "steps": [
       {"op": "app", "args": {"base": "/demo/"}, "as": "d"},
       {"op": "views", "args": {"app": "d"}, "expect": {"error": "unauthenticated"}}
