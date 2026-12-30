@@ -87,8 +87,9 @@ final class SignInChecks: XCTestCase {
         let password = app.secureTextFields["sign-in-passphrase"]
         XCTAssertTrue(password.exists); password.tap(); password.typeText("wrong")
         let reveal = app.buttons["sign-in-reveal"]
-        XCTAssertGreaterThanOrEqual(reveal.frame.width, 44)
-        XCTAssertGreaterThanOrEqual(reveal.frame.height, 44)
+        // XCTest reports accessibility coordinates as floating-point values.
+        XCTAssertGreaterThanOrEqual(reveal.frame.width, 44 - 0.001)
+        XCTAssertGreaterThanOrEqual(reveal.frame.height, 44 - 0.001)
         reveal.press(forDuration: 1)
         XCTAssertTrue(password.exists)
         XCTAssertNotEqual(password.value as? String, "wrong")
