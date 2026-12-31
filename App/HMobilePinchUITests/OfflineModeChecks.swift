@@ -333,6 +333,57 @@ final class OfflineModeChecks: XCTestCase {
         shot("6 all removed")
     }
 
+    @MainActor func testOnlineOnlyAppReopensAfterLauncherRefusal() async throws {
+        continueAfterFailure = false
+        let address = try XCTUnwrap(ProcessInfo.processInfo.environment["HM_OFFLINE_ADDRESS"])
+        let app = XCUIApplication()
+        app.launchArguments = ["-hmPinchProbe", "-hmCarriedProbe", "-hmCarriedSyncGap", "0",
+                               "-hmcOrigin", "http://" + address, "-hmSignIn", "alice:alice-pass"]
+        app.launch()
+        defer { app.terminate() }
+        let deny = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons
+            .matching(NSPredicate(format: "label IN %@", ["Don’t Allow", "Don't Allow"])).firstMatch
+        if deny.waitForExistence(timeout: 3), deny.isHittable { deny.tap() }
+
+        let tile = app.buttons["hm.home.app.demo"]
+        XCTAssertTrue(tile.waitForExistence(timeout: 20))
+        tile.tap()
+        let menu = app.buttons["HMdemo menu"]
+        XCTAssertTrue(menu.waitForExistence(timeout: 15))
+        menu.tap()
+        app.buttons["hm.offline.settings"].tap()
+        XCTAssertTrue(app.staticTexts["Last synced"].waitForExistence(timeout: 20))
+        app.buttons["hm.offline.remove"].tap()
+        let remove = app.alerts.buttons["Remove offline copy"]
+        XCTAssertTrue(remove.waitForExistence(timeout: 8))
+        remove.tap()
+        XCTAssertTrue(app.descendants(matching: .any)["hm.offline.off"].firstMatch.waitForExistence(timeout: 12))
+
+        app.navigationBars.firstMatch.buttons.firstMatch.tap()
+        app.buttons["HMC home"].tap()
+        XCTAssertTrue(tile.waitForExistence(timeout: 12))
+        func refreshLauncher() {
+            let scroll = app.scrollViews.firstMatch
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.22))
+            let end = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.7, dy: 0.77))
+            start.press(forDuration: 0.15, thenDragTo: end)
+        }
+        try await link(address, "refuse-launcher")
+        refreshLauncher()
+        XCTAssertTrue(app.staticTexts["hm.home.error"].waitForExistence(timeout: 15))
+        XCTAssertFalse(tile.exists)
+        try await link(address, "allow-launcher")
+        refreshLauncher()
+        XCTAssertTrue(tile.waitForExistence(timeout: 15))
+
+        tile.tap()
+        XCTAssertTrue(app.staticTexts["Live note after access returns"].waitForExistence(timeout: 15))
+        XCTAssertFalse(app.buttons["hm.carried.home"].exists)
+        menu.tap()
+        app.buttons["hm.offline.settings"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["hm.offline.off"].firstMatch.waitForExistence(timeout: 10))
+    }
+
     @MainActor private func link(_ address: String, _ path: String) async throws {
         let url = try XCTUnwrap(URL(string: "http://" + address + "/__offline/" + path))
         let (data, reply) = try await URLSession.shared.data(from: url)

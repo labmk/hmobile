@@ -20,6 +20,7 @@ parser.add_argument("--renamed-calendar", action="store_true", help="Cold-open a
 parser.add_argument("--calendar-range", action="store_true", help="Check exact paged overlap and timed selection offline")
 parser.add_argument("--startup", action="store_true", help="Hold the launcher response during a signed-in cold start")
 parser.add_argument("--storage", action="store_true", help="Remove the copy with a change unsent, send it, keep a copy again (hmobile#467)")
+parser.add_argument("--online-only-access", action="store_true", help="Reopen an app with its offline copy off after the launcher refuses access")
 args = parser.parse_args()
 runner, output, sim = args.runner.resolve(), args.output.resolve(), args.device
 output.mkdir()
@@ -90,13 +91,20 @@ def configure(mock):
             if operation == "release-home": launcher.set()
             if operation == "offline": state["offline"] = True
             if operation == "online": state["offline"] = False
+            if operation == "refuse-launcher": state["launcher_refused"] = True
+            if operation == "allow-launcher":
+                state["launcher_refused"] = False
+                mock.DEMO_ITEMS["1"]["label"] = "Live note after access returns"
             if operation == "replayed":
                 if state["applied"] != 1 or "updated offline" not in mock.DEMO_ITEMS["1"]["label"]:
                     return handler.send(409, state)
             return handler.send(200, state)
-        if path == "/_hmc/api/apps" and not launcher.is_set():
-            state["held_home_reads"] += 1
-            launcher.wait(25)
+        if path == "/_hmc/api/apps":
+            if state.get("launcher_refused"):
+                return handler.send(403, {"error": "Launcher access refused"})
+            if not launcher.is_set():
+                state["held_home_reads"] += 1
+                launcher.wait(25)
         if state["offline"]:
             if (args.renamed_calendar or args.calendar_range) and path.startswith("/demo/api/v1/occurrences/"):
                 state["offline_business_reads"] += 1
@@ -140,7 +148,8 @@ with fixture["start"](root, output, "three", configure=configure) as (origin, _)
     subprocess.run(["xcrun", "simctl", "uninstall", sim, bundle_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     subprocess.run(["xcrun", "simctl", "install", sim, str(app)], check=True)
     subprocess.run(["xcrun", "simctl", "privacy", sim, "revoke", "photos", bundle_id], check=True)
-    test = ("testRemovedCopyKeepsAndSendsItsChange" if args.storage
+    test = ("testOnlineOnlyAppReopensAfterLauncherRefusal" if args.online_only_access
+            else "testRemovedCopyKeepsAndSendsItsChange" if args.storage
             else "testCachedFirstAppBeforeLauncherRefresh" if args.startup
             else "testCalendarRangeAndTimedOfflineTap" if args.calendar_range
             else "testRenamedCalendarColdOpen" if args.renamed_calendar else "testColdAirplaneMode")

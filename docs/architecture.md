@@ -77,7 +77,7 @@ HMbi and HMTrip; the section grid is the same in every section and a section onl
 - Pending projections are drafts, not confirmed values. Local search covers declared fields and declared text. Deleted items are recreated as new
   identities. No private route or server-derived value is inferred.
 - Removing an offline copy writes `removed.json` first so a cut-short removal finishes at next open. The running sync is cancelled before the erase;
-  the outbox and its attachments stay.
+  the outbox and its attachments stay. The app opens through live authenticated reads while its copy is off.
 - Home keeps launcher and carried walks separate; a failed walk is attributed to its app and offers Retry sync. A Home pull bypasses the sync
   throttle; if a walk is active one follow-up is kept.
 - Background: a foreground availability loop plus an OS processing request; iOS decides whether it runs.

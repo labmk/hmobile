@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.73.4
+
+- Apps with offline copies turned off open online again once the server restores access.
+
 ## 1.73.3
 
 - The app, extensions and simulator checks use the configured bundle ID.

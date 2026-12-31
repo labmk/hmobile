@@ -116,8 +116,13 @@ struct HomeView: View {
     }
 
     private var carriedAccessBlocked: Bool {
-        guard let app = current, let library = session.carried else { return false }
-        return library.statuses[app]?.readable == false
+        guard let app = current, let library = session.carried,
+              library.statuses[app]?.readable == false else { return false }
+        // An online-only app reads with live authorization; there is no carried copy to unlock.
+        if let entry = (home ?? library.home)?.apps.first(where: { $0.app == app }), library.isRemoved(entry) {
+            return false
+        }
+        return true
     }
 
     private var stack: some View {
