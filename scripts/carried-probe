@@ -135,6 +135,7 @@ def main():
         provider = pathlib.Path(local) / "File Provider Storage" / picked_name
         if provider.exists() and provider.read_bytes() != picked_bytes:
             parser.error("The fixture's provider filename is already occupied by other bytes")
+        provider.parent.mkdir(exist_ok=True)
         provider.write_bytes(picked_bytes)
         def clear_provider():
             if provider.exists() and provider.read_bytes() == picked_bytes: provider.unlink()

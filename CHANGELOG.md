@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.73.5
+
+- Update Simulator attachment checks for Files selection and direct previews.
+
 ## 1.73.4
 
 - Apps with offline copies turned off open online again once the server restores access.
