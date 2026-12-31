@@ -1442,13 +1442,7 @@ final class CarriedChecks: XCTestCase {
         let pick = app.buttons["admin-field-files"]
         XCTAssertTrue(pick.waitForExistence(timeout: 10), app.debugDescription); pick.tap()
         let filename = "HMC-invented-attachment.txt"
-        let browse = app.buttons["Browse"]
-        if browse.waitForExistence(timeout: 3) { browse.tap() }
-        let local = app.cells["DOC.sidebar.item.On My iPhone"]
-        if local.waitForExistence(timeout: 3) { local.tap() }
-        let document = app.cells.matching(identifier: "HMC-invented-attachment, txt").firstMatch
-        XCTAssertTrue(document.waitForExistence(timeout: 10), app.debugDescription); document.tap()
-        if app.buttons["Open"].waitForExistence(timeout: 3) { app.buttons["Open"].tap() }
+        pickLocalFile(app, name: "HMC-invented-attachment", extension: "txt")
         XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["Save"].tap()
         XCTAssertTrue(attach.waitForExistence(timeout: 10), app.debugDescription)
@@ -1460,7 +1454,7 @@ final class CarriedChecks: XCTestCase {
         visible(app.buttons[filename], app)
         XCTAssertTrue(app.buttons[filename].waitForExistence(timeout: 10), app.debugDescription)
         app.buttons[filename].tap()
-        try await checkInventedOriginal(app)
+        checkInventedOriginal(app, pending: true)
         app.navigationBars.firstMatch.buttons.element(boundBy: 0).tap()
         try await assertWrites(0)
         _ = try await control("online")
@@ -1490,7 +1484,7 @@ final class CarriedChecks: XCTestCase {
         visible(app.buttons[filename], app)
         XCTAssertTrue(app.buttons[filename].waitForExistence(timeout: 10), app.debugDescription)
         app.buttons[filename].tap()
-        try await checkInventedOriginal(app)
+        checkInventedOriginal(app, pending: false)
         _ = try await control("online")
     }
 
@@ -1526,12 +1520,7 @@ final class CarriedChecks: XCTestCase {
         if aiFiles { replaceCarriedText(app, label: "What and when", value: "Invented file-assisted request") }
         let pick = app.buttons[aiFiles ? "admin-field-file" : "admin-field-files"]
         XCTAssertTrue(pick.waitForExistence(timeout: 10), app.debugDescription); pick.tap()
-        if app.buttons["Browse"].waitForExistence(timeout: 3) { app.buttons["Browse"].tap() }
-        let local = app.cells["DOC.sidebar.item.On My iPhone"]
-        if local.waitForExistence(timeout: 3) { local.tap() }
-        let document = app.cells.matching(identifier: "HMC-invented-booking, pdf").firstMatch
-        XCTAssertTrue(document.waitForExistence(timeout: 10), app.debugDescription); document.tap()
-        if app.buttons["Open"].waitForExistence(timeout: 3) { app.buttons["Open"].tap() }
+        pickLocalFile(app, name: "HMC-invented-booking", extension: "pdf")
         let filename = "HMC-invented-booking.pdf"
         XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 10), app.debugDescription)
         // Cancel with selected bytes, then select them again for the explicit Save.
@@ -1539,8 +1528,7 @@ final class CarriedChecks: XCTestCase {
         app.tripTool(tool)
         if aiFiles { replaceCarriedText(app, label: "What and when", value: "Invented file-assisted request") }
         pick.tap()
-        XCTAssertTrue(document.waitForExistence(timeout: 10), app.debugDescription); document.tap()
-        if app.buttons["Open"].waitForExistence(timeout: 3) { app.buttons["Open"].tap() }
+        pickLocalFile(app, name: "HMC-invented-booking", extension: "pdf")
         XCTAssertTrue(app.staticTexts[filename].waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["Save"].tap()
         XCTAssertTrue(tools.waitForExistence(timeout: 10), app.debugDescription)
@@ -1668,10 +1656,26 @@ final class CarriedChecks: XCTestCase {
         app.buttons["QLOverlayDoneButtonAccessibilityIdentifier"].tap()
     }
 
-    @MainActor private func checkInventedOriginal(_ app: XCUIApplication) async throws {
-        let preview = app.buttons["Preview"]
-        XCTAssertTrue(preview.waitForExistence(timeout: 10), app.debugDescription)
-        preview.tap()
+    @MainActor private func pickLocalFile(_ app: XCUIApplication, name: String, extension suffix: String) {
+        let browse = app.tabBars["DOC.browsingModeTabBar"].buttons["Browse"]
+        XCTAssertTrue(browse.waitForExistence(timeout: 20), app.debugDescription)
+        if !browse.isSelected { browse.tap() }
+
+        let local = app.staticTexts["On My iPhone"].firstMatch
+        if local.exists && local.isHittable { local.tap() }
+        let document = app.cells["\(name), \(suffix)"].firstMatch
+        XCTAssertTrue(document.waitForExistence(timeout: 15), app.debugDescription)
+        document.tap()
+        let open = app.buttons["Open"]
+        if open.waitForExistence(timeout: 3) { open.tap() }
+    }
+
+    @MainActor private func checkInventedOriginal(_ app: XCUIApplication, pending: Bool) {
+        if pending {
+            let preview = app.buttons["Preview"]
+            XCTAssertTrue(preview.waitForExistence(timeout: 10), app.debugDescription)
+            preview.tap()
+        }
         XCTAssertTrue(app.textViews.matching(NSPredicate(format: "label CONTAINS 'Invented native provider attachment'")).firstMatch.waitForExistence(timeout: 10), app.debugDescription)
         app.buttons["QLOverlayDoneButtonAccessibilityIdentifier"].tap()
     }

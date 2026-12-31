@@ -156,4 +156,6 @@ Reconnect and check that the server applies the edit once. Repeat with a concurr
 check that the user can resolve the conflict.
 
 Use `scripts/carried-probe --runner <path> --output <new-directory>` with the native runner.
-The simulator cannot establish whether iOS grants background processing time on a phone.
+Use `--files` for a tree attachment or `--trip-files` for a trip document. Both use a fictional file
+in the simulator's local Files provider and check that its contents remain available after reconnecting
+and restarting offline. The simulator cannot establish whether iOS grants background processing time on a phone.
