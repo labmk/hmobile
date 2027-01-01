@@ -36,6 +36,32 @@ public enum CardScan {
         }
     }
 
+    /// What the scans of one photo share; nil for a photo of one card, and from an HMCards before 0.09.0.
+    public static func photo(_ scan: Item) -> String? { scan["together"]?.string }
+
+    /// The scans of one photo among the last ones, in the order the cards lay.
+    public static func together(_ scans: [Item], _ photo: String) -> [Item] { scans.filter { self.photo($0) == photo } }
+
+    /// A certain card whose value is still being asked for.
+    public static func late(_ scan: Item) -> Bool { scan["state"]?.string == "matches" }
+
+    /// What stands under the name in a list of many: the value, and what the person should know of it.
+    public static func brief(_ scan: Item, in lang: String) -> [String?] {
+        switch scan["state"]?.string {
+        case "unsure": [Word.unsure.text(in: lang)]
+        case "saved": [scan["value"]?.string, scan["message"]?.string]
+        default: [scan["value"]?.string]
+        }
+    }
+
+    public static func count(_ n: Int, in lang: String) -> String {
+        switch lang {
+        case "de": n == 1 ? "1 Karte" : "\(n) Karten"
+        case "ru": "Карт: \(n)"
+        default: n == 1 ? "1 card" : "\(n) cards"
+        }
+    }
+
     /// Changes language or variant of the chosen card. An HMCards before 0.08.0 has no such action and asks for both
     /// before it shows a value.
     public static func change(_ e: ViewEntity) -> ViewAction? { e.actions.first { $0.id == "change" } }
@@ -79,7 +105,7 @@ public enum CardScan {
     /// The module's own text, the names HMCards uses, and Russian.
     public enum Word: CaseIterable, Sendable {
         case lead, photo, library, recent, recentNote, which, none, again, searchLead, searchHint, search, mine, nobody
-        case normal, holo, reverse, first, variantHelp, open, other, about, reading, unreadable, back, retry
+        case normal, holo, reverse, first, variantHelp, open, other, about, reading, unreadable, back, retry, unsure
 
         public func text(in lang: String) -> String { lang == "de" ? words.de : lang == "ru" ? words.ru : words.en }
 
@@ -113,6 +139,7 @@ public enum CardScan {
                            "В семье пока нет ребёнка. Людей добавляет администратор в HMC.")
             case .mine: ("Add to my collection", "Zu meiner Sammlung", "В мою коллекцию")
             case .back: ("Back", "Zurück", "Назад")
+            case .unsure: ("Not sure. Tap to compare.", "Unsicher. Zum Vergleichen antippen.", "Совпадение неточное. Нажмите, чтобы сравнить.")
             case .retry: ("Try again", "Noch einmal", "Повторить")
             case .reading: ("Looking at the card", "Karte wird gelesen", "Читаем карту")
             case .unreadable: ("This photo cannot be read. Choose another one.", "Dieses Foto lässt sich nicht lesen. Wähle ein anderes.", "Это фото не читается. Выберите другое.")

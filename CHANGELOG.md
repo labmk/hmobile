@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.75.0
+
+- A photo of several cards opens a list of all of them, each with its name and price.
+- A tap on a card opens its details. Back returns to the list. Needs HMCards 0.09.0.
+
 ## 1.74.0
 
 - A scanned card shows its picture, name, set and price without questions. Language and variant are filled in and changed there; **Another card** shows the other matches.

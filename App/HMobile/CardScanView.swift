@@ -52,8 +52,14 @@ struct CardHome: View {
 
     private func open(_ it: Item) {
         push(NativePage {
-            ItemPager(model: model, route: ItemRoute(kind: scan.kind, id: it.id, title: it.contentTitle(in: scan)))
-                .onDisappear { added += 1 }
+            Group {
+                if let photo = CardScan.photo(it) {
+                    CardPhotoPage(model: model, entity: scan, photo: photo)
+                } else {
+                    ItemPager(model: model, route: ItemRoute(kind: scan.kind, id: it.id, title: it.contentTitle(in: scan)))
+                }
+            }
+            .onDisappear { added += 1 }
         })
     }
 
@@ -87,6 +93,7 @@ struct CardScanView: View {
     let failure: String?
     let open: (ItemRoute) -> Void
     let reload: () -> Void
+    @Environment(\.pushNativePage) private var push
     @State private var away = false
     private let lang = AppLanguage.code
 
@@ -95,7 +102,12 @@ struct CardScanView: View {
             VStack(alignment: .leading, spacing: 16) {
                 // The camera stands in the corner; the first scan is asked for in words.
                 if scans.isEmpty {
-                    CardCapture(model: model, entity: entity, lead: .lead, squares: true) { scan in show(scan) }
+                    CardCapture(model: model, entity: entity, lead: .lead, squares: true) { scan in
+                        if let photo = CardScan.photo(scan) {
+                            away = true
+                            push(NativePage { CardPhotoPage(model: model, entity: entity, photo: photo) })
+                        } else { show(scan) }
+                    }
                 }
                 if let failure { Text(failure).foregroundStyle(Theme.danger) }
                 if !scans.isEmpty {
@@ -119,6 +131,66 @@ struct CardScanView: View {
     private func show(_ scan: Item) {
         away = true
         open(ItemRoute(kind: entity.kind, id: scan.id, title: scan.contentTitle(in: entity)))
+    }
+}
+
+/// Every card of one photo: name and value, a tap away from its own page. Back from there leads here again.
+struct CardPhotoPage: View {
+    @Environment(\.pushNativePage) private var push
+    @Environment(\.dismiss) private var dismiss
+    let model: AppViewsModel
+    let entity: ViewEntity
+    /// What the scans of the photo share (`CardScan.photo`).
+    let photo: String
+    @State private var scans: [Item]?
+    @State private var error: String?
+    @State private var attempt = 0
+    private let lang = AppLanguage.code
+
+    var body: some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 12) {
+                if let error {
+                    Text(error).foregroundStyle(Theme.danger)
+                    Button(CardScan.Word.retry.text(in: lang)) { attempt += 1 }.buttonStyle(.bordered)
+                }
+                ForEach(scans ?? []) { scan in
+                    CardRow(client: model.client, card: scan, lines: CardScan.brief(scan, in: lang), width: 56) { show(scan) }
+                        .accessibilityIdentifier("hm.cards.photo.row")
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(16)
+        }
+        .overlay { if scans == nil && error == nil { WorkProgress() } }
+        .background(Theme.bg)
+        .paperPageTitle(scans.map { CardScan.count($0.count, in: lang) } ?? "")
+        .appTheme(model.all.theme)
+        // Runs again on the way back from a card, which may have been chosen, collected or ended there.
+        .task(id: attempt) { await load() }
+    }
+
+    private func show(_ scan: Item) {
+        push(NativePage { ItemPager(model: model, route: ItemRoute(kind: entity.kind, id: scan.id, title: scan.contentTitle(in: entity))) })
+    }
+
+    /// The values of a photo's last cards may come after its answer, so the list is read until they are there.
+    private func load() async {
+        error = nil
+        for _ in 0..<15 {
+            do throws(HMError) {
+                let found = CardScan.together(try await model.client.items(entity).items, photo)
+                guard !Task.isCancelled else { return }
+                if found.isEmpty, scans != nil { dismiss(); return }
+                scans = found
+                guard found.contains(where: CardScan.late) else { return }
+            } catch {
+                if Task.isCancelled { return }
+                if case .unauthenticated = error { model.expired() } else { self.error = SignInView.message(error) }
+                return
+            }
+            do { try await Task.sleep(for: .seconds(2)) } catch { return }
+        }
     }
 }
 
@@ -345,6 +417,10 @@ struct CardScanPage: View {
     }
 
     private func replace(_ fresh: Item) {
+        if let photo = CardScan.photo(fresh) {
+            push(NativePage { CardPhotoPage(model: model, entity: entity, photo: photo) })
+            return
+        }
         (matches, chosen, collections, query, error) = ([], nil, nil, "", nil)
         (picking, aboutOpen) = (false, false)
         scan = nil
@@ -721,6 +797,7 @@ private struct CardRow: View {
     let client: AppClient
     let card: Item
     let lines: [String?]
+    var width: CGFloat = 80
     let open: () -> Void
 
     var body: some View {
@@ -733,7 +810,7 @@ private struct CardRow: View {
                         Image(systemName: "photo").foregroundStyle(Theme.faint)
                     }
                 }
-                .frame(width: 80)
+                .frame(width: width)
                 .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 4) {
                     Text(card["title"]?.string ?? "")
