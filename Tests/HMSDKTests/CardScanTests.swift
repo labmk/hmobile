@@ -27,6 +27,21 @@ import UniformTypeIdentifiers
 
     static func scan(_ state: String) -> Item { Item(id: "s1", values: ["state": .string(state)]) }
 
+    @Test func thePhotosCardsAreOneListInTheirOrder() {
+        func one(_ id: String, _ photo: String?, _ state: String = "confirmed") -> Item {
+            Item(id: id, values: ["state": .string(state), "value": .string("€2"), "message": .string("In a collection.")]
+                .merging(photo.map { ["together": .string($0)] } ?? [:]) { $1 })
+        }
+        let scans = [one("a", "p"), one("b", nil), one("c", "q"), one("d", "p", "unsure"), one("e", "p", "matches"), one("f", "p", "saved")]
+        #expect(CardScan.together(scans, "p").map(\.id) == ["a", "d", "e", "f"])
+        #expect(CardScan.photo(scans[1]) == nil)
+        #expect(scans.map(CardScan.late) == [false, false, false, false, true, false])
+        #expect(CardScan.brief(scans[0], in: "en") == ["€2"])
+        #expect(CardScan.brief(scans[3], in: "de") == ["Unsicher. Zum Vergleichen antippen."])      // never a value
+        #expect(CardScan.brief(scans[5], in: "en") == ["€2", "In a collection."])
+        #expect([CardScan.count(1, in: "en"), CardScan.count(5, in: "de"), CardScan.count(5, in: "ru")] == ["1 card", "5 Karten", "Карт: 5"])
+    }
+
     @Test func hmcardsOpensOnTheScan() throws {
         let e = try Self.entity()
         #expect(e.layout() == .custom(CardScan.module))

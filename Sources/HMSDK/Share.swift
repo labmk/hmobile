@@ -25,6 +25,17 @@ public struct FileLock: Sendable {
         }
     }
 
+    /// An expiring activity must be able to stop waiting without leaving a blocked flock behind.
+    func tryAcquire() throws -> Int32? {
+        let fd = open(url.path, O_RDWR | O_CREAT, 0o600)
+        guard fd >= 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        if flock(fd, LOCK_EX | LOCK_NB) == 0 { return fd }
+        let error = errno
+        close(fd)
+        if error == EWOULDBLOCK || error == EINTR { return nil }
+        throw POSIXError(POSIXErrorCode(rawValue: error) ?? .EIO)
+    }
+
     func release(_ fd: Int32) {
         guard fd >= 0 else { return }
         flock(fd, LOCK_UN)

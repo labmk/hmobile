@@ -157,7 +157,7 @@ final class CardScanChecks: XCTestCase {
 
     /// Most photos an iPhone takes are Live Photos: a picture and a film in one bundle.
     @MainActor func testALivePhotoFromTheCorner() throws {
-        let app = try start("dave", language: "en"); defer { app.terminate() }
+        let app = try start("erin", language: "en"); defer { app.terminate() }
         let corner = app.buttons["hm.cards.camera"]
         XCTAssertTrue(corner.waitForExistence(timeout: 10), app.debugDescription); corner.tap()
         let library = app.buttons["Choose"].firstMatch
@@ -168,6 +168,48 @@ final class CardScanChecks: XCTestCase {
         pickPhoto(1, app)
         says("€12.30", app)
         capture("live-photo", app)
+    }
+
+    /// A photo of five cards: one list of all of them, and Back from a card leads to it, not out of it.
+    @MainActor func testSeveralCardsAreOneList() throws {
+        let app = try start("dave", language: "en"); defer { app.terminate() }
+        XCTAssertTrue(app.buttons["photo-section-scans"].waitForExistence(timeout: 10)); app.buttons["photo-section-scans"].tap()
+        choosePhoto("Choose", app)
+        let title = { (n: Int) in app.navigationBars.staticTexts["\(n) cards"].firstMatch }
+        let rows = app.buttons.matching(identifier: "hm.cards.photo.row")
+        XCTAssertTrue(title(5).waitForExistence(timeout: 20), app.debugDescription)
+        XCTAssertEqual(rows.count, 5, app.debugDescription)
+        // Name and value only; the late value comes by itself.
+        XCTAssertTrue(row("Invented Fox star, €12.30", app).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(row("Invented Wolf, Not sure. Tap to compare.", app).exists, app.debugDescription)
+        XCTAssertFalse(app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Invented set'")).firstMatch.exists)
+        capture("several", app)
+
+        let back = app.navigationBars.buttons.element(boundBy: 0)
+        row("Invented Fox star", app).tap()
+        says("Invented set · 2/99", app)
+        capture("several-card", app)
+        back.tap()
+        XCTAssertTrue(title(5).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertEqual(rows.count, 5)
+
+        // A card ended on its page leaves the other four.
+        rows.element(boundBy: 0).tap()
+        let end = app.buttons["End"]
+        reach(end, app); end.tap()
+        XCTAssertTrue(title(4).waitForExistence(timeout: 10), app.debugDescription)
+
+        // The uncertain one gets its value from the choice.
+        row("Invented Wolf", app).tap()
+        says("Which one is it?", app)
+        row("Invented Fox", app).tap()
+        says("Invented set · 1/99", app)
+        back.tap()
+        XCTAssertTrue(title(4).waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertTrue(row("Invented Wolf", app).waitForNonExistence(timeout: 10), app.debugDescription)
+        capture("several-after", app)
+        back.tap()
+        says("Last scans", app)
     }
 
     @MainActor private func change(_ key: String, to word: String, _ app: XCUIApplication) {

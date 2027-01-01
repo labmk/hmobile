@@ -1,8 +1,17 @@
 # Changelog
 
-## 1.74.1
+## 1.75.2
 
 - Scan a card from a Live Photo in the library; before, the app answered that the photo cannot be read.
+
+## 1.75.1
+
+- Release the shared sign-in lock when iOS background time expires. Home reloads on reconnect while active and checks again on return.
+
+## 1.75.0
+
+- A photo of several cards opens a list of all of them, each with its name and price.
+- A tap on a card opens its details. Back returns to the list. Needs HMCards 0.09.0.
 
 ## 1.74.0
 
