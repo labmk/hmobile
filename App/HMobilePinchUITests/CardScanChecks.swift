@@ -45,7 +45,7 @@ final class CardScanChecks: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     }
 
-    @MainActor func testScanConfirmAndCollect() throws {
+    @MainActor func testScanPickAndCollect() throws {
         let app = try start("alice", language: "en"); defer { app.terminate() }
         XCTAssertTrue(app.buttons["hm.cards.camera"].waitForExistence(timeout: 10), app.debugDescription)
         XCTAssertTrue(app.buttons["Invented Ben"].waitForExistence(timeout: 10), app.debugDescription)
@@ -76,32 +76,23 @@ final class CardScanChecks: XCTestCase {
         XCTAssertTrue(star.waitForExistence(timeout: 10), app.debugDescription)
         app.swipeDown(); star.tap()
 
-        let confirm = app.buttons["Confirm"]
-        XCTAssertTrue(confirm.waitForExistence(timeout: 10), app.debugDescription)
-        XCTAssertTrue(app.buttons["German"].isSelected)
-        XCTAssertFalse(confirm.isEnabled)
-        reach(app.buttons["English"], app); app.buttons["English"].tap()
-        reach(app.buttons["Holo"], app); app.buttons["Holo"].tap()
-        capture("confirm", app)
-        reach(confirm, app); confirm.tap()
-
-        says("about €12.30, 2026-12-23", app); says("An approximate value from an invented source.", app)
-        says("Invented set · 2/99 · English · Holo", app)
-        // The picture and the facts wait in closed folds, and nothing asks for the next card.
+        // One tap is the whole answer: language and variant come filled in, and no question is left.
+        says("€12.30", app); says("An invented note.", app); says("Invented set · 2/99", app)
+        XCTAssertFalse(app.buttons["Confirm"].exists)
+        XCTAssertTrue(app.images["Invented Fox star"].waitForExistence(timeout: 10), app.debugDescription)
+        XCTAssertLessThan(app.images["Invented Fox star"].frame.minY, app.staticTexts["€12.30"].frame.minY)
         let fact = app.staticTexts["Types: Fire"]
-        XCTAssertFalse(fact.exists); XCTAssertFalse(app.staticTexts["Scan the next card"].exists)
+        XCTAssertFalse(fact.exists); XCTAssertFalse(app.buttons["Picture"].exists)
         capture("value", app)
+        change("language", to: "English", app); change("variant", to: "Reverse holo", app)
+        says("€14.50", app)
+        capture("changed", app)
         let about = app.buttons["About this card"]
         reach(about, app); about.tap()
         XCTAssertTrue(fact.waitForExistence(timeout: 5), app.debugDescription)
         capture("about", app)
         about.tap()
         XCTAssertTrue(fact.waitForNonExistence(timeout: 5), app.debugDescription)
-        let art = app.buttons["Picture"]
-        reach(art, app); art.tap()
-        XCTAssertTrue(app.images["Invented Fox star"].waitForExistence(timeout: 10), app.debugDescription)
-        capture("picture", app)
-        art.tap()
         // The children's names stand under the confirmed card; no collection is typed here.
         reach(app.buttons["Invented Anna"], app)
         XCTAssertTrue(app.staticTexts["Add to a collection"].exists, app.debugDescription)
@@ -140,7 +131,36 @@ final class CardScanChecks: XCTestCase {
         XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS 'Invented Fox star'")).firstMatch.waitForNonExistence(timeout: 10), app.debugDescription)
     }
 
-    @MainActor func testGermanWords() throws {
+    /// The first answer of HMCards is the card itself; another one is two taps away.
+    @MainActor func testACertainCardAsksNothing() throws {
+        let app = try start("carol", language: "en"); defer { app.terminate() }
+        XCTAssertTrue(app.buttons["photo-section-scans"].waitForExistence(timeout: 10)); app.buttons["photo-section-scans"].tap()
+        choosePhoto("Choose", app)
+        says("€12.30", app); says("Invented set · 1/99", app)
+        XCTAssertFalse(app.staticTexts["Which one is it?"].exists)
+        capture("certain", app)
+        let other = app.buttons["Another card"]
+        reach(other, app); other.tap()
+        says("Which one is it?", app)
+        capture("another", app)
+        let back = app.buttons["Back"].firstMatch
+        XCTAssertTrue(back.exists, app.debugDescription)
+        let star = row("Invented Fox star", app)
+        XCTAssertTrue(star.waitForExistence(timeout: 10), app.debugDescription); star.tap()
+        says("Invented set · 2/99", app)
+    }
+
+    @MainActor private func change(_ key: String, to word: String, _ app: XCUIApplication) {
+        let menu = app.buttons["hm.cards." + key].firstMatch
+        reach(menu, app); menu.tap()
+        let choice = app.buttons[word].firstMatch
+        XCTAssertTrue(choice.waitForExistence(timeout: 5), app.debugDescription)
+        if key == "variant" { XCTAssertFalse(app.buttons["First edition"].exists); capture("variants", app) }
+        choice.tap()
+        XCTAssertTrue(app.buttons.matching(NSPredicate(format: "identifier == %@ AND value == %@", "hm.cards." + key, word)).firstMatch.waitForExistence(timeout: 10), app.debugDescription)
+    }
+
+    @MainActor func testGermanWordsAndAnOlderHMCards() throws {
         let app = try start("german", language: "de"); defer { app.terminate() }
         XCTAssertTrue(app.buttons["photo-section-scans"].waitForExistence(timeout: 10)); app.buttons["photo-section-scans"].tap()
         says("Fotografiere die Vorderseite einer Karte. Schräg ist gut, dann spiegelt nichts.", app)
@@ -154,7 +174,8 @@ final class CardScanChecks: XCTestCase {
         reach(app.buttons["Erste Edition"], app); app.buttons["Erste Edition"].tap()
         capture("german-confirm", app)
         reach(confirm, app); confirm.tap()
-        says("Invented set · 2/99 · Deutsch · Erste Edition", app)
+        says("Invented set · 1/99 · Deutsch · Erste Edition", app)
+        XCTAssertTrue(app.staticTexts["€12.30"].exists, app.debugDescription)
         capture("german-value", app)
         // One child to choose from: no question whose collection it is.
         let mine = app.buttons["Zu meiner Sammlung"]
