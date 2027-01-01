@@ -139,6 +139,7 @@ public actor HMCClient: AccessTokenProvider {
     /// Held around every refresh when another process (the share extension) holds the same
     /// refresh token: tokens rotate and a reused one revokes the family (spec §4).
     private let refreshLock: FileLock?
+    private let performRefreshActivity: RefreshActivity.Perform
 
     private var access: (token: String, expires: Date)?
     private var renewing: Task<String, Error>?
@@ -149,12 +150,20 @@ public actor HMCClient: AccessTokenProvider {
     public init(origin: URL, store: CredentialStore, session: URLSession? = nil, refreshLock: FileLock? = nil, readRecovery: ReadRecovery? = nil,
                 didReadHome: (@Sendable (HMCClient, Home) async -> Void)? = nil,
                 now: @escaping @Sendable () -> Date = Date.init) {
+        self.init(origin: origin, store: store, session: session, refreshLock: refreshLock, readRecovery: readRecovery,
+                  didReadHome: didReadHome, now: now, performRefreshActivity: RefreshActivity.perform)
+    }
+
+    init(origin: URL, store: CredentialStore, session: URLSession? = nil, refreshLock: FileLock? = nil, readRecovery: ReadRecovery? = nil,
+         didReadHome: (@Sendable (HMCClient, Home) async -> Void)? = nil,
+         now: @escaping @Sendable () -> Date = Date.init, performRefreshActivity: @escaping RefreshActivity.Perform) {
         self.origin = origin
         self.store = store
         let activity = ClientActivity()
         self.activity = activity
         self.readRecovery = readRecovery
         self.refreshLock = refreshLock
+        self.performRefreshActivity = performRefreshActivity
         self.http = HTTP(session: session ?? HTTP.nativeSession(), recovery: readRecovery, activity: activity)
         self.now = now
         self.didReadHome = didReadHome
@@ -175,15 +184,31 @@ public actor HMCClient: AccessTokenProvider {
     /// Under `refreshLock` the token is read only once the lock is held, so a second process
     /// waiting on it uses the token the first one just stored, never the one it spent.
     public func refresh() async throws(HMError) -> SignIn {
-        guard let refreshLock else { return try await refreshHeld() }
-        let fd = await refreshLock.acquire()
-        defer { refreshLock.release(fd) }
-        return try await refreshHeld()
+        guard let refreshLock else { return try await refreshHeld(activity: nil) }
+        let activity = RefreshActivity(file: refreshLock)
+        let result = await activity.run(using: performRefreshActivity) {
+            do throws(HMError) {
+                try await activity.acquire()
+                return .success(try await self.refreshHeld(activity: activity))
+            } catch { return .failure(error) }
+        }
+        return try result.get()
     }
 
-    private func refreshHeld() async throws(HMError) -> SignIn {
-        guard let ref = try readRefresh() else { throw .unauthenticated("not signed in") }
+    private func refreshHeld(activity: RefreshActivity?) async throws(HMError) -> SignIn {
+        let ref = if let activity {
+            try activity.whileHeld { () throws(HMError) in try readRefresh() }
+        } else { try readRefresh() }
+        guard let ref else { throw .unauthenticated("not signed in") }
+        guard !Task.isCancelled else { throw .transport("session refresh cancelled") }
         let (st, body) = try await http.send(.post(api("refresh"), json: ["refresh_token": ref]))
+        if let activity {
+            return try activity.whileHeld { () throws(HMError) in try finishRefresh(st, body) }
+        }
+        return try finishRefresh(st, body)
+    }
+
+    private func finishRefresh(_ st: Int, _ body: Data) throws(HMError) -> SignIn {
         if st == 401 { access = nil; try writeRefresh(nil) }
         return try adopt(st, body)
     }

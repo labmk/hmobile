@@ -111,7 +111,7 @@ struct HomeView: View {
             networkAvailable = Net.shared.available
             if networkAvailable == false { session.badges.markNotCurrent() }
             // A working path is only a reason to recheck the actual HMC endpoint.
-            if networkAvailable != false { Task { await load() } }
+            if phase == .active, networkAvailable != false { requestHomeRefresh() }
         }
     }
 

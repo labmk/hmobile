@@ -44,6 +44,9 @@ HMbi and HMTrip; the section grid is the same in every section and a section onl
 
 - The web view gets `hm_access` only, never `hm_refresh`. Refresh tokens rotate and a reused one revokes the family, so a second holder would sign the
   phone out. The session re-sets the cookie a minute before expiry.
+- The app, share extension and widgets serialize refresh through `refresh.lock`. Each waits for an iOS expiring activity before taking the lock.
+  Expiry cancels the request and releases the lock. A reply received after expiry cannot change the stored token. If HMC already rotated the token,
+  a later request can use HMC's recovery for a lost rotation reply.
 - The web view says `HMobile/<version>` in its User-Agent so HMC and `<hm-bar>` leave their own bar out. Native first: a page gets a web view only
   until HMC has an API for it.
 - Links off HMC's origin open in Safari. Only frames from HMC's origin may open dialogs or a new window. Downloads use WebKit, redirects off the
@@ -128,7 +131,7 @@ HMbi and HMTrip; the section grid is the same in every section and a section onl
 
 - HMC client API: login, rotating refresh, logout, me, apps, keys; one renewal per 401. Login, refresh and arbitrary writes are never replayed. Reads
   in the foreground use capped backoff; the body deadline includes waits; a prolonged outage ends at the deadline.
-- Safe reads of Home share one owner for pull, foreground and path changes. A caller's cancellation cannot cancel the owned request or turn success
+- Safe reads of Home share one owner for pull, becoming active and path changes while active. A caller's cancellation cannot cancel the owned request or turn success
   into an offline warning.
 - Badges: one authenticated snapshot validated for shape, arithmetic and freshness. A current zero has no badge; a failed or stale row has a question
   mark. Transport failure may keep the previous snapshot marked stale; a definitive refusal or malformed snapshot discards it. Logout, another account
