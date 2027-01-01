@@ -87,7 +87,21 @@ final class CardScanChecks: XCTestCase {
 
         says("about €12.30, 2026-12-23", app); says("An approximate value from an invented source.", app)
         says("Invented set · 2/99 · English · Holo", app)
+        // The picture and the facts wait in closed folds, and nothing asks for the next card.
+        let fact = app.staticTexts["Types: Fire"]
+        XCTAssertFalse(fact.exists); XCTAssertFalse(app.staticTexts["Scan the next card"].exists)
         capture("value", app)
+        let about = app.buttons["About this card"]
+        reach(about, app); about.tap()
+        XCTAssertTrue(fact.waitForExistence(timeout: 5), app.debugDescription)
+        capture("about", app)
+        about.tap()
+        XCTAssertTrue(fact.waitForNonExistence(timeout: 5), app.debugDescription)
+        let art = app.buttons["Picture"]
+        reach(art, app); art.tap()
+        XCTAssertTrue(app.images["Invented Fox star"].waitForExistence(timeout: 10), app.debugDescription)
+        capture("picture", app)
+        art.tap()
         // The children's names stand under the confirmed card; no collection is typed here.
         reach(app.buttons["Invented Anna"], app)
         XCTAssertTrue(app.staticTexts["Add to a collection"].exists, app.debugDescription)

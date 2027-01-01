@@ -36,6 +36,10 @@ public enum CardScan {
         }
     }
 
+    /// A card's picture and facts wait in folds under its price: the person holds the card. A Pokémon that is no card has
+    /// no value, and all it has is shown.
+    public static func folded(_ scan: Item) -> Bool { scan["value"]?.string != nil }
+
     /// The first guesses are read with the scan; one that found nothing has none to read.
     public static func hasMatches(_ scan: Item) -> Bool {
         ["matches", "unsure"].contains(scan["state"]?.string ?? "")
@@ -63,7 +67,7 @@ public enum CardScan {
     /// The module's own text, the names HMCards uses, and Russian.
     public enum Word: CaseIterable, Sendable {
         case lead, photo, library, recent, recentNote, which, none, again, searchLead, searchHint, search, mine, nobody
-        case normal, holo, reverse, first, variantHelp, open, next, reading, unreadable, back, retry
+        case normal, holo, reverse, first, variantHelp, open, picture, about, reading, unreadable, back, retry
 
         public func text(in lang: String) -> String { lang == "de" ? words.de : lang == "ru" ? words.ru : words.en }
 
@@ -90,7 +94,8 @@ public enum CardScan {
                                 "Holo: Das Bild glänzt. Reverse Holo: Alles außer dem Bild glänzt. Erste Edition: eine kleine 1 neben dem Bild.",
                                 "Холо: блестит картинка. Реверс-холо: блестит всё, кроме картинки. Первое издание: маленькая 1 рядом с картинкой.")
             case .open: ("Open in the collection", "In der Sammlung öffnen", "Открыть в коллекции")
-            case .next: ("Scan the next card", "Nächste Karte scannen", "Сканировать следующую карту")
+            case .picture: ("Picture", "Bild", "Картинка")
+            case .about: ("About this card", "Über diese Karte", "Об этой карте")
             case .nobody: ("No child in the household yet. An admin adds people in HMC.",
                            "Noch kein Kind im Haushalt. Ein Admin legt Personen in HMC an.",
                            "В семье пока нет ребёнка. Людей добавляет администратор в HMC.")

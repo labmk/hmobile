@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.74.0
+
+- A confirmed card shows its name, set and price first. Its picture and facts open from folds; the link to scan the next card is gone.
+
 ## 1.73.5
 
 - Update Simulator attachment checks for Files selection and direct previews.

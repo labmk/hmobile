@@ -46,6 +46,7 @@ import UniformTypeIdentifiers
         for s in ["confirmed", "saved"] { #expect(CardScan.step(Self.scan(s)) == .result) }
         #expect(CardScan.step(Self.scan("graded")) == .message)
         #expect(CardScan.hasMatches(Self.scan("unsure")))
+        #expect(!CardScan.folded(Self.scan("saved")))      // no value: a Pokémon that is no card
         #expect(!CardScan.hasMatches(Self.scan("none")))
     }
 

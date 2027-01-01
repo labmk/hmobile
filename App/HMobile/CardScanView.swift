@@ -140,6 +140,8 @@ struct CardScanPage: View {
     @State private var busy = false
     @State private var error: String?
     @State private var attempt = 0
+    @State private var pictureOpen = false
+    @State private var aboutOpen = false
     private let lang = AppLanguage.code
 
     init(model: AppViewsModel, entity: ViewEntity, id: String, title: String) {
@@ -216,7 +218,8 @@ struct CardScanPage: View {
     // MARK: the confirmed card
 
     @ViewBuilder private func result(_ scan: Item) -> some View {
-        CardPicture(client: model.client, card: scan)
+        let folded = CardScan.folded(scan)
+        if !folded { CardPicture(client: model.client, card: scan) }
         VStack(alignment: .leading, spacing: 4) {
             Text(scan["title"]?.string ?? "").font(.title2.weight(.semibold))
             Text([scan["set"]?.string, scan["number"]?.string,
@@ -231,13 +234,13 @@ struct CardScanPage: View {
             if let value = scan["value"]?.string { Text(value).font(.headline) }
             if let note = scan["value_note"]?.string { Text(note).font(.footnote).foregroundStyle(Theme.muted) }
         }
-        if let text = scan["description"]?.string { Text(text) }
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(["types", "height", "weight", "evolution"], id: \.self) { key in
-                if let word = scan[key]?.string {
-                    Text((entity.fields.first { $0.key == key }?.title(in: lang) ?? key) + ": " + word)
-                }
+        if folded {
+            if scan["picture"]?.string ?? scan["thumb"]?.string != nil {
+                fold(.picture, $pictureOpen) { CardPicture(client: model.client, card: scan) }
             }
+            fold(.about, $aboutOpen) { facts(scan) }
+        } else {
+            facts(scan)
         }
         if let saved = scan["card"]?.string.flatMap(ItemURI.init) {
             Button { show(saved) } label: { Label(CardScan.Word.open.text(in: lang), systemImage: "archivebox") }
@@ -248,8 +251,30 @@ struct CardScanPage: View {
         if let place = scan["place"], Geo(place) != nil, let field = entity.fields.first(where: { $0.key == "place" && $0.type == .geo }) {
             FieldRow(model: model, field: field, value: place)
         }
-        CardCapture(model: model, entity: entity, lead: .next, made: replace)
         end(scan)
+    }
+
+    private func fold(_ title: CardScan.Word, _ open: Binding<Bool>, @ViewBuilder _ content: @escaping () -> some View) -> some View {
+        DisclosureGroup(isExpanded: open) {
+            content().frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+        } label: {
+            Text(title.text(in: lang)).font(.headline).foregroundStyle(Color.primary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("hm.cards.fold.\(title)")
+    }
+
+    private func facts(_ scan: Item) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let text = scan["description"]?.string { Text(text) }
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(["types", "height", "weight", "evolution"], id: \.self) { key in
+                    if let word = scan[key]?.string {
+                        Text((entity.fields.first { $0.key == key }?.title(in: lang) ?? key) + ": " + word)
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder private func collection(_ collect: ViewAction) -> some View {
@@ -292,6 +317,7 @@ struct CardScanPage: View {
 
     private func replace(_ fresh: Item) {
         (matches, chosen, collections, query, error) = ([], nil, nil, "", nil)
+        (pictureOpen, aboutOpen) = (false, false)
         scan = nil
         id = fresh.id
     }
