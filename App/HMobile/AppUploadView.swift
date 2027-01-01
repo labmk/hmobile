@@ -191,12 +191,15 @@ struct PickedFile: Transferable {
     let url: URL
 
     static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(importedContentType: .item) { received in
-            let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let out = dir.appendingPathComponent(received.file.lastPathComponent)
-            try FileManager.default.copyItem(at: received.file, to: out)
-            return PickedFile(url: out)
-        }
+        FileRepresentation(importedContentType: .item) { PickedFile(url: try copy($0.file)) }
+    }
+
+    /// The received file lives only as long as the transfer; the copy has a folder of its own.
+    static func copy(_ file: URL) throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let out = dir.appendingPathComponent(file.lastPathComponent)
+        try FileManager.default.copyItem(at: file, to: out)
+        return out
     }
 }

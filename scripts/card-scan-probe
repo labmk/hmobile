@@ -13,7 +13,7 @@ args = parser.parse_args()
 out = args.output.resolve(); out.mkdir()
 products = args.products.resolve()
 fixture = runpy.run_path(str(root/'scripts/pinch-fixture.py')); helpers = runpy.run_path(str(root/'scripts/pinch-probe'))
-CHECKS = {'testScanPickAndCollect', 'testACertainCardAsksNothing', 'testGermanWordsAndAnOlderHMCards'}
+CHECKS = {'testScanPickAndCollect', 'testACertainCardAsksNothing', 'testALivePhotoFromTheCorner', 'testGermanWordsAndAnOlderHMCards'}
 LANGUAGES = ['English', 'German', 'Japanese']; VARIANTS = ['normal', 'holo', 'reverse holo', 'first edition']
 writes, staged, searches, faults = [], [], [], []
 TITLES = {'Scan': 'Scannen', 'Confirm': 'Bestätigen', 'Add to a collection': 'In eine Sammlung', 'End': 'Beenden'}
@@ -73,7 +73,7 @@ def configure(mock):
     mock.DEMO_CONTRACT.update(app='hmcards', name='HMCards', entities=['scan', 'match', 'card', 'child'],
                               ingest={'url': 'api/v1/ingest', 'accepts': ['application/pdf'], 'hints': ['card'], 'into': ['card']},
                               sync={'url': 'api/hm/sync', 'kinds': ['card', 'child'], 'stage': 'api/v1/stage'})
-    for user in ['german', 'carol']:
+    for user in ['german', 'carol', 'dave']:
         mock.HMC_PEOPLE[user] = dict(mock.HMC_PEOPLE['alice'], handle=user, display='Invented ' + user); mock.USERS[user] = user + '-pass'
     originals = {m: getattr(mock.H, 'do_' + m) for m in ['GET', 'POST', 'PATCH', 'DELETE']}
 
@@ -112,7 +112,7 @@ def configure(mock):
             fresh = {'id': id_, 'at': '2026-12-24T10:00:0' + str(len(w['scans'])) + 'Z', 'title': 'Card', 'state': 'retake' if again else 'unsure',
                      'place': dict(zip(['lat', 'lon'], map(float, body['place'].split(',')))) if 'place' in body else None,
                      'message': 'The invented photo is too dark.' if again else 'Invented lead: check the number.'}
-            if user == 'carol': result(fresh, 1, 'German', 'normal')
+            if user in ('carol', 'dave'): result(fresh, 1, 'German', 'normal')
             w['scans'].append(fresh); return handler.send(201, fresh)
         if method == 'POST' and parts[:2] == ['items', 'match']:
             id_, n = parts[2].split('-'); s = scan(id_)
@@ -139,8 +139,10 @@ import UniformTypeIdentifiers
 let c = CGContext(data: nil, width: 1500, height: 2100, bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
 c.setFillColor(CGColor(red: 0.9, green: 0.7, blue: 0.2, alpha: 1)); c.fill(CGRect(x: 0, y: 0, width: 1500, height: 2100))
 let out = CGImageDestinationCreateWithURL(URL(fileURLWithPath: CommandLine.arguments[1]) as CFURL, UTType.jpeg.identifier as CFString, 1, nil)!
-CGImageDestinationAddImage(out, c.makeImage()!, [kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 1.5, kCGImagePropertyGPSLatitudeRef: "S",
-    kCGImagePropertyGPSLongitude: 2.25, kCGImagePropertyGPSLongitudeRef: "E"]] as CFDictionary)
+var facts: [CFString: Any] = [kCGImagePropertyGPSDictionary: [kCGImagePropertyGPSLatitude: 1.5, kCGImagePropertyGPSLatitudeRef: "S",
+    kCGImagePropertyGPSLongitude: 2.25, kCGImagePropertyGPSLongitudeRef: "E"] as [CFString: Any]]
+if CommandLine.arguments.count > 2 { facts[kCGImagePropertyMakerAppleDictionary] = ["17": CommandLine.arguments[2]] }
+CGImageDestinationAddImage(out, c.makeImage()!, facts as CFDictionary)
 CGImageDestinationFinalize(out)
 '''
 PLACE = {'place': '-1.50000,2.25000'}
@@ -153,6 +155,11 @@ try:
     sim('boot', device); sim('bootstatus', device, '-b'); sim('ui', device, 'appearance', args.appearance)
     app = products/'Debug-iphonesimulator/HMobile.app'; sim('install', device, str(app))
     # An invented card photographed at an invented place, as the library's newest picture.
+    # A Live Photo lies behind it: the library hands one over as a bundle unless a picture is asked for.
+    subprocess.run(['xcrun', '--sdk', 'macosx', 'swift', str(root/'scripts/make-live-share-fixture.swift'), str(out/'live')], check=True)
+    still = str(out/'live/Invented.jpg'); pair = '5F781D25-AE99-4B15-844B-11597C51D5AE'  # The film's identifier in that fixture.
+    subprocess.run(['swift', '-', still, pair], input=PHOTO, text=True, check=True)
+    sim('addmedia', device, still, str(out/'live/Invented.mov'))
     photo = out/'invented-card.jpg'; subprocess.run(['swift', '-', str(photo)], input=PHOTO, text=True, check=True); sim('addmedia', device, str(photo))
     with fixture['start'](root, out, 'three', configure=configure) as (origin, _):
         config = helpers['expand_testroot'](plistlib.loads(next(products.glob('HMobilePinch_*.xctestrun')).read_bytes()), products)
@@ -176,8 +183,9 @@ exact = (did('alice') == [('POST', 'items/scan', PLACE), ('POST', 'items/scan', 
                           ('PATCH', 'items/scan/s2', {'language': 'English'}), ('PATCH', 'items/scan/s2', {'variant': 'reverse holo'}),
                           ('POST', 'items/collect/s2', {'child': '2'}), ('DELETE', 'items/scan/s1', {})]
          and did('carol') == [('POST', 'items/scan', PLACE), ('POST', 'items/match/s1-2', {})]
+         and did('dave') == [('POST', 'items/scan', PLACE)]
          and did('german') == [('POST', 'items/scan', PLACE), ('POST', 'items/match/s1-1', {'language': 'German', 'variant': 'first edition'}), ('POST', 'items/collect/s1', {'child': '1'})])
-photos = len(staged) == 4 and all(s['jpeg'] and s['mime'] == 'image/jpeg' and not s['place'] for s in staged)
+photos = len(staged) == 5 and all(s['jpeg'] and s['mime'] == 'image/jpeg' and not s['place'] for s in staged)
 searched = any(s['user'] == 'alice' and s['q'] == 'otter' and s['scan'] == ['s2'] for s in searches)
 report = {'revision': revision, 'dirty': bool(git('status', '--porcelain')), 'cases': cases, 'exactWrites': exact, 'photosWithoutPlace': photos, 'searchedInScan': searched,
           'faults': faults, 'writes': writes, 'staged': staged, 'searches': searches, 'appearance': args.appearance, 'testExitCode': code}

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.74.1
+
+- Scan a card from a Live Photo in the library; before, the app answered that the photo cannot be read.
+
 ## 1.74.0
 
 - A scanned card shows its picture, name, set and price without questions. Language and variant are filled in and changed there; **Another card** shows the other matches.
