@@ -240,8 +240,8 @@ draws words on a picture on the phone, then saves a PNG. Saving a template and t
 ## Scan a card (HMCards)
 
 1. Open HMCards. The camera is in the corner. Photograph a card or choose a photo.
-2. Pick the card from up to three matches, or search by name or number.
-3. Choose language and variant. The value then shows with its source and date.
+2. The card and its price show. If the app is not sure, tap the card among up to three matches, or search by name or number.
+3. Tap language or variant to change it; the price follows. **Another card** shows the other matches. **About this card** opens the facts.
 4. Add it to a child's collection. With one child it is added without asking.
 
 - The photo is turned upright, limited to 2600 pixels and sent without place or time. Its place goes beside it,

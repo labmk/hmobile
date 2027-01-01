@@ -46,7 +46,28 @@ import UniformTypeIdentifiers
         for s in ["confirmed", "saved"] { #expect(CardScan.step(Self.scan(s)) == .result) }
         #expect(CardScan.step(Self.scan("graded")) == .message)
         #expect(CardScan.hasMatches(Self.scan("unsure")))
+        #expect(!CardScan.folded(Self.scan("saved")))      // no value: a Pokémon that is no card
         #expect(!CardScan.hasMatches(Self.scan("none")))
+    }
+
+    /// An HMCards before 0.08.0 declares no `change` and is asked as before.
+    @Test func languageAndVariantAreChangedWhereHMCardsTakesIt() throws {
+        #expect(CardScan.change(try Self.entity()) == nil)
+        let e = try Self.entity(Self.entityJSON.replacingOccurrences(of: #"{"id": "delete""#, with: #"""
+        {"id": "change", "method": "PATCH", "path": "api/hm/items/scan/{id}", "label": {"en": "Change"},
+         "form": [{"key": "variant", "type": "enum", "label": "Variant", "choices": ["normal", "holo", "reverse holo"]}]},
+        {"id": "delete"
+        """#))
+        let change = try #require(CardScan.change(e))
+        func offered(_ variants: [String]?, _ own: String) -> [String] {
+            var values: [String: JSONValue] = ["variant": .string(own)]
+            if let variants { values["variants"] = .array(variants.map { .string($0) }) }
+            return CardScan.variants(Item(id: "s1", values: values), change)
+        }
+        #expect(offered(["normal", "reverse holo"], "normal") == ["normal", "reverse holo"])
+        #expect(offered(["normal"], "holo") == ["normal", "holo"])
+        #expect(offered(nil, "normal") == ["normal", "holo", "reverse holo"])
+        #expect(offered([], "normal") == ["normal", "holo", "reverse holo"])
     }
 
     @Test func wordsAreShownInTheAppsLanguage() {

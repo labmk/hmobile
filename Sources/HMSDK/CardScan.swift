@@ -3,8 +3,8 @@ import ImageIO
 import UniformTypeIdentifiers
 
 // `custom:hmcards.scan`: HMCards opens on a photo of one card. The app stages the photo, creates a
-// `scan` item from it, lists that scan's `match` items, and shows a value only once the person has
-// confirmed the card, its language and its variant. The server owns recognition, values and every
+// `scan` item from it, and draws the card it is, or lists that scan's `match` items when that is not
+// certain. Language and variant come filled in and are changed on the result. The server owns recognition, values and every
 // sentence about them; this file holds what the phone decides (docs/architecture.md).
 
 public enum CardScan {
@@ -36,6 +36,22 @@ public enum CardScan {
         }
     }
 
+    /// Changes language or variant of the chosen card. An HMCards before 0.08.0 has no such action and asks for both
+    /// before it shows a value.
+    public static func change(_ e: ViewEntity) -> ViewAction? { e.actions.first { $0.id == "change" } }
+
+    /// The variants the card was printed in, as the server lists them, with the chosen one; else all the form knows.
+    public static func variants(_ scan: Item, _ change: ViewAction) -> [String] {
+        var out: [String] = []
+        if case .array(let some)? = scan["variants"] { out = some.compactMap(\.string) }
+        if out.isEmpty { out = change.form.first { $0.key == "variant" }?.choices ?? [] }
+        if let own = scan["variant"]?.string, !out.contains(own) { out.append(own) }
+        return out
+    }
+
+    /// A card's facts wait in a fold under its price. A Pokémon that is no card has no value, and all it has is shown.
+    public static func folded(_ scan: Item) -> Bool { scan["value"]?.string != nil }
+
     /// The first guesses are read with the scan; one that found nothing has none to read.
     public static func hasMatches(_ scan: Item) -> Bool {
         ["matches", "unsure"].contains(scan["state"]?.string ?? "")
@@ -63,7 +79,7 @@ public enum CardScan {
     /// The module's own text, the names HMCards uses, and Russian.
     public enum Word: CaseIterable, Sendable {
         case lead, photo, library, recent, recentNote, which, none, again, searchLead, searchHint, search, mine, nobody
-        case normal, holo, reverse, first, variantHelp, open, next, reading, unreadable, back, retry
+        case normal, holo, reverse, first, variantHelp, open, other, about, reading, unreadable, back, retry
 
         public func text(in lang: String) -> String { lang == "de" ? words.de : lang == "ru" ? words.ru : words.en }
 
@@ -90,7 +106,8 @@ public enum CardScan {
                                 "Holo: Das Bild glänzt. Reverse Holo: Alles außer dem Bild glänzt. Erste Edition: eine kleine 1 neben dem Bild.",
                                 "Холо: блестит картинка. Реверс-холо: блестит всё, кроме картинки. Первое издание: маленькая 1 рядом с картинкой.")
             case .open: ("Open in the collection", "In der Sammlung öffnen", "Открыть в коллекции")
-            case .next: ("Scan the next card", "Nächste Karte scannen", "Сканировать следующую карту")
+            case .other: ("Another card", "Andere Karte", "Другая карта")
+            case .about: ("About this card", "Über diese Karte", "Об этой карте")
             case .nobody: ("No child in the household yet. An admin adds people in HMC.",
                            "Noch kein Kind im Haushalt. Ein Admin legt Personen in HMC an.",
                            "В семье пока нет ребёнка. Людей добавляет администратор в HMC.")

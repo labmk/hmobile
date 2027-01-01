@@ -140,6 +140,9 @@ struct CardScanPage: View {
     @State private var busy = false
     @State private var error: String?
     @State private var attempt = 0
+    /// The chosen card is not the right one: its other matches are on screen.
+    @State private var picking = false
+    @State private var aboutOpen = false
     private let lang = AppLanguage.code
 
     init(model: AppViewsModel, entity: ViewEntity, id: String, title: String) {
@@ -173,17 +176,9 @@ struct CardScanPage: View {
             Text(scan["message"]?.string ?? "")
             CardCapture(model: model, entity: entity, lead: nil, made: replace)
             end(scan)
-        case .pick:
-            if let chosen {
-                CardConfirm(model: model, card: chosen, action: action("match", "confirm"), lang: lang,
-                            back: { self.chosen = nil }) { language, variant in
-                    Task { await confirm(chosen, language, variant) }
-                }
-                .id(chosen.id)
-            } else {
-                pick(scan)
-            }
-        case .result: result(scan)
+        case .pick: choose(scan)
+        case .result:
+            if picking { choose(scan) } else { result(scan) }
         case .message:
             Text(scan["message"]?.string ?? "")
             end(scan)
@@ -192,13 +187,27 @@ struct CardScanPage: View {
 
     // MARK: which card
 
+    @ViewBuilder private func choose(_ scan: Item) -> some View {
+        if let chosen {
+            CardConfirm(model: model, card: chosen, action: action("match", "confirm"), lang: lang,
+                        back: { self.chosen = nil }) { language, variant in
+                Task { await confirm(chosen, ["language": .string(language), "variant": .string(variant)]) }
+            }
+            .id(chosen.id)
+        } else {
+            pick(scan)
+        }
+    }
+
     @ViewBuilder private func pick(_ scan: Item) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text((matches.isEmpty ? CardScan.Word.none : .which).text(in: lang)).font(.headline)
-            if let message = scan["message"]?.string { Text(message).foregroundStyle(Theme.muted) }
+            if !picking, let message = scan["message"]?.string { Text(message).foregroundStyle(Theme.muted) }
         }
         ForEach(matches) { m in
-            CardRow(client: model.client, card: m, lines: [m["line"]?.string, m["alongside"]?.string]) { chosen = m }
+            CardRow(client: model.client, card: m, lines: [m["line"]?.string, m["alongside"]?.string]) {
+                if change == nil { chosen = m } else { Task { await confirm(m, [:]) } }
+            }
         }
         VStack(alignment: .leading, spacing: 8) {
             Text(CardScan.Word.searchLead.text(in: lang))
@@ -210,34 +219,38 @@ struct CardScanPage: View {
             }
         }
         CardCapture(model: model, entity: entity, lead: .again, made: replace)
-        end(scan)
+        if picking { Button(CardScan.Word.back.text(in: lang)) { picking = false }.buttonStyle(.bordered) } else { end(scan) }
     }
 
     // MARK: the confirmed card
 
     @ViewBuilder private func result(_ scan: Item) -> some View {
+        let changing = scan["state"]?.string == "confirmed" ? change : nil
         CardPicture(client: model.client, card: scan)
         VStack(alignment: .leading, spacing: 4) {
             Text(scan["title"]?.string ?? "").font(.title2.weight(.semibold))
             Text([scan["set"]?.string, scan["number"]?.string,
-                  scan["language"]?.string.map { CardScan.language($0, in: lang) },
-                  scan["variant"]?.string.map { CardScan.variant($0, in: lang) }].compactMap { $0 }.joined(separator: " · "))
+                  changing == nil ? scan["language"]?.string.map { CardScan.language($0, in: lang) } : nil,
+                  changing == nil ? scan["variant"]?.string.map { CardScan.variant($0, in: lang) } : nil].compactMap { $0 }.joined(separator: " · "))
                 .foregroundStyle(Theme.muted)
             ForEach(["alongside", "shown_as"], id: \.self) { key in
                 if let line = scan[key]?.string { Text(line).foregroundStyle(Theme.muted) }
+            }
+        }
+        if let changing {
+            ActionRows {
+                menu("language", scan, changing.form.first { $0.key == "language" }?.choices ?? [], changing) { CardScan.language($0, in: lang) }
+                menu("variant", scan, CardScan.variants(scan, changing), changing) { CardScan.variant($0, in: lang) }
             }
         }
         VStack(alignment: .leading, spacing: 4) {
             if let value = scan["value"]?.string { Text(value).font(.headline) }
             if let note = scan["value_note"]?.string { Text(note).font(.footnote).foregroundStyle(Theme.muted) }
         }
-        if let text = scan["description"]?.string { Text(text) }
-        VStack(alignment: .leading, spacing: 4) {
-            ForEach(["types", "height", "weight", "evolution"], id: \.self) { key in
-                if let word = scan[key]?.string {
-                    Text((entity.fields.first { $0.key == key }?.title(in: lang) ?? key) + ": " + word)
-                }
-            }
+        if CardScan.folded(scan) {
+            fold(.about, $aboutOpen) { facts(scan) }
+        } else {
+            facts(scan)
         }
         if let saved = scan["card"]?.string.flatMap(ItemURI.init) {
             Button { show(saved) } label: { Label(CardScan.Word.open.text(in: lang), systemImage: "archivebox") }
@@ -248,8 +261,47 @@ struct CardScanPage: View {
         if let place = scan["place"], Geo(place) != nil, let field = entity.fields.first(where: { $0.key == "place" && $0.type == .geo }) {
             FieldRow(model: model, field: field, value: place)
         }
-        CardCapture(model: model, entity: entity, lead: .next, made: replace)
+        if changing != nil {
+            Button(CardScan.Word.other.text(in: lang)) { Task { await others() } }.buttonStyle(.bordered)
+        }
         end(scan)
+    }
+
+    /// What the app took, with what else it could be behind it. The price follows the choice.
+    private func menu(_ key: String, _ scan: Item, _ words: [String], _ change: ViewAction, shown: @escaping (String) -> String) -> some View {
+        let now = scan[key]?.string ?? "", name = entity.fields.first { $0.key == key }?.title(in: lang) ?? key
+        return Menu {
+            Picker(name, selection: Binding(get: { now }, set: { word in if word != now { Task { await alter(change, scan, key, word) } } })) {
+                ForEach(words, id: \.self) { Text(shown($0)).tag($0) }
+            }
+        } label: {
+            HStack(spacing: 6) { Text(shown(now)); Image(systemName: "chevron.up.chevron.down").font(.footnote).accessibilityHidden(true) }
+        }
+        .buttonStyle(.bordered)
+        .accessibilityLabel(name).accessibilityValue(shown(now)).accessibilityIdentifier("hm.cards.\(key)")
+    }
+
+    private func fold(_ title: CardScan.Word, _ open: Binding<Bool>, @ViewBuilder _ content: @escaping () -> some View) -> some View {
+        DisclosureGroup(isExpanded: open) {
+            content().frame(maxWidth: .infinity, alignment: .leading).padding(.top, 8)
+        } label: {
+            Text(title.text(in: lang)).font(.headline).foregroundStyle(Color.primary)
+                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
+        }
+        .accessibilityIdentifier("hm.cards.fold.\(title)")
+    }
+
+    private func facts(_ scan: Item) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            if let text = scan["description"]?.string { Text(text) }
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(["types", "height", "weight", "evolution"], id: \.self) { key in
+                    if let word = scan[key]?.string {
+                        Text((entity.fields.first { $0.key == key }?.title(in: lang) ?? key) + ": " + word)
+                    }
+                }
+            }
+        }
     }
 
     @ViewBuilder private func collection(_ collect: ViewAction) -> some View {
@@ -284,6 +336,8 @@ struct CardScanPage: View {
         model.all.entity(kind)?.actions.first { $0.id == id }
     }
 
+    private var change: ViewAction? { CardScan.change(entity) }
+
     private var childFilter: ViewEntity.Filter? { CardScan.children(model.all.entities)?.filter }
 
     private func show(_ uri: ItemURI) {
@@ -292,6 +346,7 @@ struct CardScanPage: View {
 
     private func replace(_ fresh: Item) {
         (matches, chosen, collections, query, error) = ([], nil, nil, "", nil)
+        (picking, aboutOpen) = (false, false)
         scan = nil
         id = fresh.id
     }
@@ -318,13 +373,28 @@ struct CardScanPage: View {
         await run { () async throws(HMError) in matches = try await guesses(id, q.isEmpty ? nil : q) }
     }
 
-    private func confirm(_ match: Item, _ language: String, _ variant: String) async {
+    private func others() async {
+        await run { () async throws(HMError) in
+            matches = try await guesses(id, nil)
+            (query, picking) = ("", true)
+        }
+    }
+
+    private func alter(_ change: ViewAction, _ scan: Item, _ key: String, _ word: String) async {
+        await run { () async throws(HMError) in
+            let fresh = try await model.client.perform(change, scan.id, [key: .string(word)])
+            self.scan = if let fresh { fresh } else { try await model.client.item(entity, id) }
+        }
+    }
+
+    /// `values`: language and variant where HMCards asks for them; without them it takes the likely ones.
+    private func confirm(_ match: Item, _ values: [String: JSONValue]) async {
         guard let confirm = action("match", "confirm") else { return }
         await run { () async throws(HMError) in
-            _ = try await model.client.perform(confirm, match.id, ["language": .string(language), "variant": .string(variant)])
+            _ = try await model.client.perform(confirm, match.id, values)
             let rows = await children()
             scan = try await model.client.item(entity, id)
-            (chosen, collections) = (nil, rows)
+            (chosen, collections, picking) = (nil, rows, false)
         }
     }
 

@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.74.0
+
+- A scanned card shows its picture, name, set and price without questions. Language and variant are filled in and changed there; **Another card** shows the other matches.
+- A card that is not certain is picked with one tap. An HMCards before 0.08.0 still asks for language and variant.
+- The facts open from a fold; the link to scan the next card is gone.
+
 ## 1.73.5
 
 - Update Simulator attachment checks for Files selection and direct previews.

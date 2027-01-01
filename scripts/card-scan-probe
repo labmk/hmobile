@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """HMCards' card scan with invented cards on a disposable iPhone 17 Simulator: photo from the library,
-retake, matches, search, language and variant, value, collection. The camera needs a phone."""
+retake, matches, search, value, language and variant, another card, collection; and an HMCards before 0.08.0, which asks for
+both. The camera needs a phone."""
 import argparse, copy, json, pathlib, plistlib, re, runpy, subprocess
 from urllib.parse import parse_qs, urlsplit
 root = pathlib.Path(__file__).resolve().parents[1]
@@ -12,7 +13,7 @@ args = parser.parse_args()
 out = args.output.resolve(); out.mkdir()
 products = args.products.resolve()
 fixture = runpy.run_path(str(root/'scripts/pinch-fixture.py')); helpers = runpy.run_path(str(root/'scripts/pinch-probe'))
-CHECKS = {'testScanConfirmAndCollect', 'testGermanWords'}
+CHECKS = {'testScanPickAndCollect', 'testACertainCardAsksNothing', 'testGermanWordsAndAnOlderHMCards'}
 LANGUAGES = ['English', 'German', 'Japanese']; VARIANTS = ['normal', 'holo', 'reverse holo', 'first edition']
 writes, staged, searches, faults = [], [], [], []
 TITLES = {'Scan': 'Scannen', 'Confirm': 'Bestätigen', 'Add to a collection': 'In eine Sammlung', 'End': 'Beenden'}
@@ -21,7 +22,7 @@ def word(en): return {'en': en, 'de': TITLES.get(en, en)}
 def field(key, type_, role=None, **more): return {'key': key, 'type': type_, 'label': word(key.capitalize()), **({'role': role} if role else {}), **more}
 CARD = [field('alongside', 'text'), field('set', 'text'), field('number', 'text'), field('language', 'enum', choices=LANGUAGES),
         field('variant', 'enum', choices=VARIANTS), field('shown_as', 'text'), field('value', 'text'), field('value_note', 'text'),
-        field('types', 'text'), field('height', 'text'), field('weight', 'text'), field('evolution', 'text'), field('description', 'text'), field('place', 'geo')]
+        field('types', 'text'), field('height', 'text'), field('weight', 'text'), field('evolution', 'text'), field('description', 'text'), field('place', 'geo'), field('variants', 'enum', choices=VARIANTS, many=True)]
 PICK = [{'key': 'language', 'type': 'enum', 'label': 'Language', 'choices': LANGUAGES}, {'key': 'variant', 'type': 'enum', 'label': 'Variant', 'choices': VARIANTS}]
 HEAD = [field('title', 'text', 'title'), field('thumb', 'image', 'thumb'), field('picture', 'image')]
 # The shape of hmcards/views.py: four kinds, the scan first.
@@ -32,6 +33,7 @@ VIEWS = {'schema': 'hm-views/1', 'entities': [
      'layouts': ['custom:hmcards.scan', 'list'], 'actions': [
         {'id': 'new', 'method': 'POST', 'path': 'api/hm/items/scan', 'label': word('Scan a card'),
          'form': [{'key': 'photo', 'type': 'file', 'label': 'Photo', 'accepts': ['image/jpeg'], 'max_bytes': 15728640}, {'key': 'place', 'type': 'string', 'label': 'Place'}]},
+        {'id': 'change', 'method': 'PATCH', 'path': 'api/hm/items/scan/{id}', 'label': word('Change'), 'form': PICK, 'when': {'state': ['confirmed']}},
         {'id': 'collect', 'method': 'POST', 'path': 'api/hm/items/collect/{id}', 'label': word('Add to a collection'),
          'form': [{'key': 'child', 'type': 'item', 'of': 'child', 'label': 'Collection'}], 'when': {'state': ['confirmed']}},
         {'id': 'delete', 'method': 'DELETE', 'path': 'api/hm/items/scan/{id}', 'label': word('End')}]},
@@ -45,6 +47,8 @@ VIEWS = {'schema': 'hm-views/1', 'entities': [
      'fields': [*HEAD, field('line', 'text', 'subtitle'), field('child', 'ref', of='child', many=True), *CARD], 'layouts': ['list'], 'actions': []},
     {'kind': 'child', 'title': word('Children'), 'icon': 'people', 'list': {'path': 'api/hm/items/child', 'page': 'none'}, 'detail': {'path': 'api/hm/items/child/{id}'},
      'fields': [field('name', 'text', 'title'), field('cards', 'number'), field('order', 'number')], 'layouts': ['list'], 'actions': []}]}
+# An HMCards before 0.08.0: nothing is changed on a result, so language and variant are asked for.
+OLDER = copy.deepcopy(VIEWS); OLDER['entities'][0]['actions'] = [a for a in OLDER['entities'][0]['actions'] if a['id'] != 'change']
 state = {}
 
 def world(user):
@@ -56,6 +60,12 @@ def match(scan, n, title): return {'id': f'{scan}-{n}', 'title': title, 'line': 
                                    'language': 'German', 'scan': 'hm://hmcards/scan/' + scan, **picture(n)}
 def matches(scan, q): return [match(scan, 9, 'Invented Otter')] if q else [match(scan, 1, 'Invented Fox'), match(scan, 2, 'Invented Fox star'), match(scan, 3, 'Invented Wolf')]
 
+def result(s, n, language, variant):
+    s.update(picture(n), state='confirmed', title={1: 'Invented Fox', 2: 'Invented Fox star'}[n], message='Not in a collection yet.', set='Invented set', number=f'{n}/99', language=language,
+             variant=variant, variants=['normal', 'reverse holo'], value='€14.50' if variant == 'reverse holo' else '€12.30', value_note='An invented note.',
+             description='An invented fox with three tails.', types='Fire', height='0.6 m')
+    return s
+
 def configure(mock):
     mock.DEMO_VIEWS.clear(); mock.DEMO_VIEWS.update(copy.deepcopy(VIEWS))
     mock.DEMO_PATHS.clear()
@@ -63,12 +73,13 @@ def configure(mock):
     mock.DEMO_CONTRACT.update(app='hmcards', name='HMCards', entities=['scan', 'match', 'card', 'child'],
                               ingest={'url': 'api/v1/ingest', 'accepts': ['application/pdf'], 'hints': ['card'], 'into': ['card']},
                               sync={'url': 'api/hm/sync', 'kinds': ['card', 'child'], 'stage': 'api/v1/stage'})
-    for user in ['german']:
+    for user in ['german', 'carol']:
         mock.HMC_PEOPLE[user] = dict(mock.HMC_PEOPLE['alice'], handle=user, display='Invented ' + user); mock.USERS[user] = user + '-pass'
-    originals = {m: getattr(mock.H, 'do_' + m) for m in ['GET', 'POST', 'DELETE']}
+    originals = {m: getattr(mock.H, 'do_' + m) for m in ['GET', 'POST', 'PATCH', 'DELETE']}
 
     def handle(handler, method):
         url = urlsplit(handler.path); q = parse_qs(url.query)
+        if url.path == '/demo/api/v1/views' and (handler.identity() or {}).get('sub') == 'german': return handler.send(200, OLDER)
         if not url.path.startswith('/demo/api/hm/'): return originals[method](handler)
         who = handler.identity()
         if not who: return handler.send(401, {'error': 'unauthenticated'})
@@ -90,7 +101,7 @@ def configure(mock):
                 since = int(q.get('since', ['0'])[0])
                 changes = [{'uri': u, 'rev': r, 'item': i, 'resources': []} for u, (r, i) in w['rows'].items() if r > since]
                 return handler.send(200, {'as_of': w['rev'], 'scope': 'invented-' + user, 'next': None, 'changes': changes})
-        body = json.loads(handler.raw_body() or b'{}') if method == 'POST' else {}
+        body = json.loads(handler.raw_body() or b'{}') if method in ('POST', 'PATCH') else {}
         if method != 'GET': writes.append({'user': user, 'method': method, 'path': '/'.join(parts), 'body': body})
         if method == 'POST' and parts == ['items', 'scan']:
             held = mock.STAGES.get((user, body.get('photo')))
@@ -101,14 +112,16 @@ def configure(mock):
             fresh = {'id': id_, 'at': '2026-12-24T10:00:0' + str(len(w['scans'])) + 'Z', 'title': 'Card', 'state': 'retake' if again else 'unsure',
                      'place': dict(zip(['lat', 'lon'], map(float, body['place'].split(',')))) if 'place' in body else None,
                      'message': 'The invented photo is too dark.' if again else 'Invented lead: check the number.'}
+            if user == 'carol': result(fresh, 1, 'German', 'normal')
             w['scans'].append(fresh); return handler.send(201, fresh)
         if method == 'POST' and parts[:2] == ['items', 'match']:
             id_, n = parts[2].split('-'); s = scan(id_)
-            if set(body) != {'language', 'variant'}: return handler.send(400, {'error': 'Unexpected choice'})
-            s.update(picture(int(n)), state='confirmed', title='Invented Fox star', message='Confirmed.', set='Invented set', number='2/99', language=body['language'],
-                     variant=body['variant'], value='about €12.30, 2026-12-23', value_note='An approximate value from an invented source.',
-                     description='An invented fox with three tails.', types='Fire', height='0.6 m')
-            return handler.send(200, s)
+            if set(body) != ({'language', 'variant'} if user == 'german' else set()): return handler.send(400, {'error': 'Unexpected choice'})
+            return handler.send(200, result(s, int(n), body.get('language', 'German'), body.get('variant', 'normal')))
+        if method == 'PATCH' and parts[:2] == ['items', 'scan'] and scan(parts[2]):
+            s = scan(parts[2])
+            if s['state'] != 'confirmed' or not body or set(body) - {'language', 'variant'}: return handler.send(409, {'error': 'Nothing to change'})
+            return handler.send(200, result(s, int(s['number'].split('/')[0]), body.get('language', s['language']), body.get('variant', s['variant'])))
         if method == 'POST' and parts[:2] == ['items', 'collect']:
             s = scan(parts[2]); w['rev'] += 1; s.update(state='saved', card='hm://hmcards/card/7', message='In a collection.')
             w['rows']['hm://hmcards/card/7'] = (w['rev'], {'id': '7', 'title': s['title'], 'line': 'Invented set · 2/99', 'child': ['hm://hmcards/child/' + body['child']], **picture(2),
@@ -159,10 +172,12 @@ for test in json.loads((out/'pictures/manifest.json').read_text()):  # Keep the 
         if name and file.exists(): file.rename(out/(name[1] + '.png'))
 cases = dict(re.findall(r"Test Case '-\[HMobilePinchUITests.CardScanChecks (\w+)\]' (passed|failed)", (out/'test.log').read_text()))
 def did(user): return [(w['method'], w['path'], {k: v for k, v in w['body'].items() if k != 'photo'}) for w in writes if w['user'] == user]
-exact = (did('alice') == [('POST', 'items/scan', PLACE), ('POST', 'items/scan', PLACE), ('POST', 'items/match/s2-2', {'language': 'English', 'variant': 'holo'}),
+exact = (did('alice') == [('POST', 'items/scan', PLACE), ('POST', 'items/scan', PLACE), ('POST', 'items/match/s2-2', {}),
+                          ('PATCH', 'items/scan/s2', {'language': 'English'}), ('PATCH', 'items/scan/s2', {'variant': 'reverse holo'}),
                           ('POST', 'items/collect/s2', {'child': '2'}), ('DELETE', 'items/scan/s1', {})]
+         and did('carol') == [('POST', 'items/scan', PLACE), ('POST', 'items/match/s1-2', {})]
          and did('german') == [('POST', 'items/scan', PLACE), ('POST', 'items/match/s1-1', {'language': 'German', 'variant': 'first edition'}), ('POST', 'items/collect/s1', {'child': '1'})])
-photos = len(staged) == 3 and all(s['jpeg'] and s['mime'] == 'image/jpeg' and not s['place'] for s in staged)
+photos = len(staged) == 4 and all(s['jpeg'] and s['mime'] == 'image/jpeg' and not s['place'] for s in staged)
 searched = any(s['user'] == 'alice' and s['q'] == 'otter' and s['scan'] == ['s2'] for s in searches)
 report = {'revision': revision, 'dirty': bool(git('status', '--porcelain')), 'cases': cases, 'exactWrites': exact, 'photosWithoutPlace': photos, 'searchedInScan': searched,
           'faults': faults, 'writes': writes, 'staged': staged, 'searches': searches, 'appearance': args.appearance, 'testExitCode': code}
