@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.75.2
+
+- Scan a card from a Live Photo in the library; before, the app answered that the photo cannot be read.
+
 ## 1.75.1
 
 - Release the shared sign-in lock when iOS background time expires. Home reloads on reconnect while active and checks again on return.

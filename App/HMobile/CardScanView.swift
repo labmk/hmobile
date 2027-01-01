@@ -630,7 +630,7 @@ private struct CardCapture: View {
     private func picked(_ item: PhotosPickerItem) async {
         busy = true
         defer { busy = false }
-        guard let file = try? await item.loadTransferable(type: PickedFile.self) else {
+        guard let file = try? await item.loadTransferable(type: PickedPicture.self) else {
             error = CardScan.Word.unreadable.text(in: lang); return
         }
         let folder = file.url.deletingLastPathComponent()
@@ -654,6 +654,16 @@ private struct CardCapture: View {
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
         try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         return folder
+    }
+}
+
+/// The picture of a library photo, as it is stored. Asked for any file, the library hands a Live Photo
+/// over as a bundle of picture and film, which no image reader opens.
+private struct PickedPicture: Transferable {
+    let url: URL
+
+    static var transferRepresentation: some TransferRepresentation {
+        FileRepresentation(importedContentType: .image) { PickedPicture(url: try PickedFile.copy($0.file)) }
     }
 }
 

@@ -22,7 +22,12 @@ final class CardScanChecks: XCTestCase {
         let library = app.buttons[button].firstMatch
         reach(library, app)
         library.tap()
-        let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).firstMatch
+        pickPhoto(0, app)
+    }
+
+    /// The newest picture of the library is 0.
+    @MainActor private func pickPhoto(_ index: Int, _ app: XCUIApplication) {
+        let photo = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).element(boundBy: index)
         XCTAssertTrue(photo.waitForExistence(timeout: 20), app.debugDescription)
         photo.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
     }
@@ -148,6 +153,21 @@ final class CardScanChecks: XCTestCase {
         let star = row("Invented Fox star", app)
         XCTAssertTrue(star.waitForExistence(timeout: 10), app.debugDescription); star.tap()
         says("Invented set · 2/99", app)
+    }
+
+    /// Most photos an iPhone takes are Live Photos: a picture and a film in one bundle.
+    @MainActor func testALivePhotoFromTheCorner() throws {
+        let app = try start("erin", language: "en"); defer { app.terminate() }
+        let corner = app.buttons["hm.cards.camera"]
+        XCTAssertTrue(corner.waitForExistence(timeout: 10), app.debugDescription); corner.tap()
+        let library = app.buttons["Choose"].firstMatch
+        XCTAssertTrue(library.waitForExistence(timeout: 5), app.debugDescription); library.tap()
+        let first = app.images.matching(NSPredicate(format: "identifier == 'PXGGridLayout-Info'")).firstMatch
+        XCTAssertTrue(first.waitForExistence(timeout: 20), app.debugDescription)
+        capture("library", app)
+        pickPhoto(1, app)
+        says("€12.30", app)
+        capture("live-photo", app)
     }
 
     /// A photo of five cards: one list of all of them, and Back from a card leads to it, not out of it.
