@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """HMCards' card scan with invented cards on a disposable iPhone 17 Simulator: photo from the library,
-retake, matches, search, value, language and variant, another card, collection; and an HMCards before 0.08.0, which asks for
+retake, matches, search, value, language and variant, another card, collection; a photo of five cards as one list; and an HMCards before 0.08.0, which asks for
 both. The camera needs a phone."""
 import argparse, copy, json, pathlib, plistlib, re, runpy, subprocess
 from urllib.parse import parse_qs, urlsplit
@@ -13,7 +13,7 @@ args = parser.parse_args()
 out = args.output.resolve(); out.mkdir()
 products = args.products.resolve()
 fixture = runpy.run_path(str(root/'scripts/pinch-fixture.py')); helpers = runpy.run_path(str(root/'scripts/pinch-probe'))
-CHECKS = {'testScanPickAndCollect', 'testACertainCardAsksNothing', 'testGermanWordsAndAnOlderHMCards'}
+CHECKS = {'testScanPickAndCollect', 'testACertainCardAsksNothing', 'testSeveralCardsAreOneList', 'testGermanWordsAndAnOlderHMCards'}
 LANGUAGES = ['English', 'German', 'Japanese']; VARIANTS = ['normal', 'holo', 'reverse holo', 'first edition']
 writes, staged, searches, faults = [], [], [], []
 TITLES = {'Scan': 'Scannen', 'Confirm': 'Bestätigen', 'Add to a collection': 'In eine Sammlung', 'End': 'Beenden'}
@@ -29,7 +29,7 @@ HEAD = [field('title', 'text', 'title'), field('thumb', 'image', 'thumb'), field
 VIEWS = {'schema': 'hm-views/1', 'entities': [
     {'kind': 'scan', 'title': word('Scan'), 'icon': 'search', 'list': {'path': 'api/hm/scans', 'page': 'none', 'preview': 'picture'}, 'detail': {'path': 'api/hm/scans/{id}'},
      'fields': [*HEAD, field('message', 'text', 'subtitle'), field('at', 'datetime', 'date'),
-                field('state', 'enum', choices=['matches', 'unsure', 'none', 'retake', 'confirmed', 'saved']), *CARD, field('card', 'ref', of='card')],
+                field('state', 'enum', choices=['matches', 'unsure', 'none', 'retake', 'confirmed', 'saved']), *CARD, field('card', 'ref', of='card'), field('together', 'text')],
      'layouts': ['custom:hmcards.scan', 'list'], 'actions': [
         {'id': 'new', 'method': 'POST', 'path': 'api/hm/items/scan', 'label': word('Scan a card'),
          'form': [{'key': 'photo', 'type': 'file', 'label': 'Photo', 'accepts': ['image/jpeg'], 'max_bytes': 15728640}, {'key': 'place', 'type': 'string', 'label': 'Place'}]},
@@ -73,7 +73,7 @@ def configure(mock):
     mock.DEMO_CONTRACT.update(app='hmcards', name='HMCards', entities=['scan', 'match', 'card', 'child'],
                               ingest={'url': 'api/v1/ingest', 'accepts': ['application/pdf'], 'hints': ['card'], 'into': ['card']},
                               sync={'url': 'api/hm/sync', 'kinds': ['card', 'child'], 'stage': 'api/v1/stage'})
-    for user in ['german', 'carol']:
+    for user in ['german', 'carol', 'dave']:
         mock.HMC_PEOPLE[user] = dict(mock.HMC_PEOPLE['alice'], handle=user, display='Invented ' + user); mock.USERS[user] = user + '-pass'
     originals = {m: getattr(mock.H, 'do_' + m) for m in ['GET', 'POST', 'PATCH', 'DELETE']}
 
@@ -86,6 +86,10 @@ def configure(mock):
         user = who['sub']; w = world(user); parts = url.path[len('/demo/api/hm/'):].split('/')
         scan = lambda id_: next((s for s in w['scans'] if s['id'] == id_), None)
         if method == 'GET':
+            if parts == ['scans'] and user == 'dave':       # one value comes only after the list was read once
+                late = next((s for s in w['scans'] if s['state'] == 'matches'), None); shown = copy.deepcopy(w['scans'])
+                if late: result(late, 2, 'German', 'normal')
+                return handler.send(200, {'items': shown[::-1], 'next': None})
             if parts == ['scans']: return handler.send(200, {'items': [s for s in reversed(w['scans'])], 'next': None})
             if parts[0] == 'scans' and scan(parts[1]): return handler.send(200, scan(parts[1]))
             if parts == ['matches']:
@@ -112,6 +116,13 @@ def configure(mock):
             fresh = {'id': id_, 'at': '2026-12-24T10:00:0' + str(len(w['scans'])) + 'Z', 'title': 'Card', 'state': 'retake' if again else 'unsure',
                      'place': dict(zip(['lat', 'lon'], map(float, body['place'].split(',')))) if 'place' in body else None,
                      'message': 'The invented photo is too dark.' if again else 'Invented lead: check the number.'}
+            if user == 'dave':
+                for n, (name, kind) in enumerate([('Invented Fox', 1), ('Invented Wolf', 0), ('Invented Fox', 1), ('Invented Fox star', 2), ('Invented Fox', 1)], 1):
+                    one = {**fresh, 'id': f's{n}', 'title': name, 'together': 'p1', **picture(n)}
+                    if kind == 1: result(one, 1, 'German', 'normal')
+                    if kind == 2: one['state'] = 'matches'
+                    w['scans'].insert(0, one)
+                return handler.send(201, w['scans'][-1])
             if user == 'carol': result(fresh, 1, 'German', 'normal')
             w['scans'].append(fresh); return handler.send(201, fresh)
         if method == 'POST' and parts[:2] == ['items', 'match']:
@@ -175,9 +186,10 @@ def did(user): return [(w['method'], w['path'], {k: v for k, v in w['body'].item
 exact = (did('alice') == [('POST', 'items/scan', PLACE), ('POST', 'items/scan', PLACE), ('POST', 'items/match/s2-2', {}),
                           ('PATCH', 'items/scan/s2', {'language': 'English'}), ('PATCH', 'items/scan/s2', {'variant': 'reverse holo'}),
                           ('POST', 'items/collect/s2', {'child': '2'}), ('DELETE', 'items/scan/s1', {})]
+         and did('dave') == [('POST', 'items/scan', PLACE), ('DELETE', 'items/scan/s1', {}), ('POST', 'items/match/s2-1', {})]
          and did('carol') == [('POST', 'items/scan', PLACE), ('POST', 'items/match/s1-2', {})]
          and did('german') == [('POST', 'items/scan', PLACE), ('POST', 'items/match/s1-1', {'language': 'German', 'variant': 'first edition'}), ('POST', 'items/collect/s1', {'child': '1'})])
-photos = len(staged) == 4 and all(s['jpeg'] and s['mime'] == 'image/jpeg' and not s['place'] for s in staged)
+photos = len(staged) == 5 and all(s['jpeg'] and s['mime'] == 'image/jpeg' and not s['place'] for s in staged)
 searched = any(s['user'] == 'alice' and s['q'] == 'otter' and s['scan'] == ['s2'] for s in searches)
 report = {'revision': revision, 'dirty': bool(git('status', '--porcelain')), 'cases': cases, 'exactWrites': exact, 'photosWithoutPlace': photos, 'searchedInScan': searched,
           'faults': faults, 'writes': writes, 'staged': staged, 'searches': searches, 'appearance': args.appearance, 'testExitCode': code}
